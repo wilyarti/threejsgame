@@ -16,17 +16,17 @@ import {
   PLAYER_STAMINA_DRAIN,
   PLAYER_STAMINA_REGEN,
   INTERACT_RANGE,
+  FURNITURE_GRAB_RANGE,
+  FURNITURE_BARRICADE_DIST,
   ENTRY_DOOR,
   ENTRY_WINDOW,
   ENTRY_HATCH,
   ENTRY_BREAKER,
   MONSTER_DEFS,
-  MONSTER_EYELESS,
   MONSTER_SHADOW,
   MONSTER_CLOWN,
   MONSTER_ANTLERED,
   MONSTER_NEIGHBOR,
-  MSTATE_INACTIVE,
   MSTATE_STALKING,
   MSTATE_APPROACHING,
   MSTATE_LURING,
@@ -50,10 +50,11 @@ import {
   AUDIO_DOORBELL,
   AUDIO_THUNDER,
   AUDIO_DOOR_CREAK_OPEN,
+  AUDIO_FURNITURE_DRAG,
 } from './constants.js';
 import {
   WALL_SEGMENTS,
-  FURNITURE,
+  STATIC_FURNITURE,
   YARD_WAYPOINTS,
   HOUSE_MIN_X,
   HOUSE_MAX_X,
@@ -64,6 +65,7 @@ import {
 import { nextRandom, randRange } from './rng.js';
 import {
   pushAudioEvent,
+  pushNoisePing,
   getEntrySecurityScore,
   computeStereoPan,
   resetForNight,
@@ -83,7 +85,11 @@ function circleIntersectsAABB(cx, cz, r, minX, maxX, minZ, maxZ) {
   return dx * dx + dz * dz < r * r;
 }
 
-function collidesWithWorld(x, z, r) {
+function aabbIntersectsAABB(ax0, az0, ax1, az1, bx0, bz0, bx1, bz1) {
+  return ax0 < bx1 && ax1 > bx0 && az0 < bz1 && az1 > bz0;
+}
+
+function collidesPlayerWithWorld(state, x, z, r, ignoreFurnitureId = -1) {
   if (
     x < HOUSE_MIN_X + r + 0.1 ||
     x > HOUSE_MAX_X - r - 0.1 ||
@@ -98,15 +104,108 @@ function collidesWithWorld(x, z, r) {
     if (circleIntersectsAABB(x, z, r, w.minX, w.maxX, w.minZ, w.maxZ)) return true;
   }
 
-  for (let i = 0; i < FURNITURE.length; i++) {
-    const f = FURNITURE[i];
+  for (let i = 0; i < STATIC_FURNITURE.length; i++) {
+    const f = STATIC_FURNITURE[i];
     if (!f.collide) continue;
     const hw = f.w * 0.5;
     const hd = f.d * 0.5;
     if (circleIntersectsAABB(x, z, r, f.x - hw, f.x + hw, f.z - hd, f.z + hd)) return true;
   }
 
+  for (let i = 0; i < state.furniture.length; i++) {
+    if (i === ignoreFurnitureId) continue;
+    const f = state.furniture[i];
+    const hw = f.w * 0.5;
+    const hd = f.d * 0.5;
+    if (circleIntersectsAABB(x, z, r, f.x - hw, f.x + hw, f.z - hd, f.z + hd)) return true;
+  }
+
   return false;
+}
+
+function collidesFurnitureWithWorld(state, x, z, w, d, selfId) {
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+  const minX = x - hw;
+  const maxX = x + hw;
+  const minZ = z - hd;
+  const maxZ = z + hd;
+
+  // Keep safely inside exterior house walls
+  if (
+    minX < HOUSE_MIN_X + 0.18 ||
+    maxX > HOUSE_MAX_X - 0.18 ||
+    minZ < HOUSE_MIN_Z + 0.18 ||
+    maxZ > HOUSE_MAX_Z - 0.18
+  ) {
+    return true;
+  }
+
+  for (let i = 0; i < WALL_SEGMENTS.length; i++) {
+    const wall = WALL_SEGMENTS[i];
+    if (aabbIntersectsAABB(minX, minZ, maxX, maxZ, wall.minX, wall.minZ, wall.maxX, wall.maxZ)) {
+      return true;
+    }
+  }
+
+  for (let i = 0; i < STATIC_FURNITURE.length; i++) {
+    const s = STATIC_FURNITURE[i];
+    if (!s.collide) continue;
+    const shw = s.w * 0.5;
+    const shd = s.d * 0.5;
+    if (aabbIntersectsAABB(minX, minZ, maxX, maxZ, s.x - shw, s.z - shd, s.x + shw, s.z + shd)) {
+      return true;
+    }
+  }
+
+  for (let i = 0; i < state.furniture.length; i++) {
+    if (i === selfId) continue;
+    const other = state.furniture[i];
+    const ohw = other.w * 0.5;
+    const ohd = other.d * 0.5;
+    if (aabbIntersectsAABB(minX, minZ, maxX, maxZ, other.x - ohw, other.z - ohd, other.x + ohw, other.z + ohd)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function updateFurnitureBarricades(state) {
+  for (let eIdx = 0; eIdx < 7; eIdx++) {
+    state.entryPoints[eIdx].furnitureBarricaded = false;
+    state.entryPoints[eIdx].furnitureReinforce = 0;
+  }
+  for (let i = 0; i < state.furniture.length; i++) {
+    const f = state.furniture[i];
+    let bestEntryId = -1;
+    let bestDist = FURNITURE_BARRICADE_DIST;
+    for (let eIdx = 0; eIdx < 7; eIdx++) {
+      const e = state.entryPoints[eIdx];
+      if (e.breached) continue;
+      const dist = Math.hypot(f.x - e.x, f.z - e.z);
+      if (dist <= bestDist) {
+        bestDist = dist;
+        bestEntryId = e.id;
+      }
+    }
+    f.barricadingEntryId = bestEntryId;
+    if (bestEntryId >= 0) {
+      const e = state.entryPoints[bestEntryId];
+      e.furnitureBarricaded = true;
+      e.furnitureReinforce += f.mass;
+    }
+  }
+}
+
+export function skipPrepPhase(state) {
+  if (!state.prepActive) return false;
+  state.prepActive = false;
+  state.prepTimer = 0;
+  state.stormTime = 0;
+  setStatusMessage(state, `3:14 AM — Storm hits! Don't open the door.`, 3.8);
+  pushAudioEvent(state, AUDIO_THUNDER, 0, 0.88, 0.92);
+  return true;
 }
 
 function findLookedAtEntry(state, player) {
@@ -133,6 +232,30 @@ function findLookedAtEntry(state, player) {
   return bestId;
 }
 
+function findLookedAtFurniture(state, player) {
+  const fx = -Math.sin(player.yaw);
+  const fz = -Math.cos(player.yaw);
+  let bestId = -1;
+  let bestScore = -999;
+
+  for (let i = 0; i < state.furniture.length; i++) {
+    const f = state.furniture[i];
+    if (f.grabbedBy >= 0 && f.grabbedBy !== player.id) continue;
+    const dx = f.x - player.x;
+    const dz = f.z - player.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > FURNITURE_GRAB_RANGE) continue;
+    const dot = (dx * fx + dz * fz) / (dist || 1);
+    if (dot < 0.42) continue;
+    const score = dot * 1.8 - dist * 0.45;
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = f.id;
+    }
+  }
+  return bestId;
+}
+
 function getInteractDuration(entry) {
   if (entry.kind === ENTRY_BREAKER) return 0.7;
   if (entry.kind === ENTRY_WINDOW) return entry.shuttersClosed ? 1.15 : 0.65;
@@ -148,26 +271,55 @@ export function getInteractPrompt(entry) {
     if (!entry.shuttersClosed) return `Hold [E] Close ${entry.label} Shutters`;
     if (entry.boards < entry.maxBoards) return `Hold [E] Board Up (${entry.boards}/${entry.maxBoards})`;
     if (entry.integrity < 95) return `Hold [E] Reinforce ${entry.label}`;
-    return `${entry.label} Secured`;
+    return entry.furnitureBarricaded ? `${entry.label} Barricaded` : `${entry.label} Secured`;
   }
   if (entry.kind === ENTRY_HATCH) {
     if (!entry.locked) return 'Hold [E] Latch Basement Hatch';
     if (entry.boards < entry.maxBoards) return `Hold [E] Bar Hatch (${entry.boards}/${entry.maxBoards})`;
     if (entry.integrity < 95) return 'Hold [E] Reinforce Hatch';
-    return 'Basement Hatch Secured';
+    return entry.furnitureBarricaded ? 'Basement Hatch Barricaded' : 'Basement Hatch Secured';
   }
   if (!entry.locked) return `Hold [E] Lock ${entry.label}`;
   if (entry.boards < entry.maxBoards) return `Hold [E] Barricade ${entry.label} (${entry.boards}/${entry.maxBoards})`;
   if (entry.integrity < 95) return `Hold [E] Reinforce ${entry.label}`;
-  return `${entry.label} Secured`;
+  return entry.furnitureBarricaded ? `${entry.label} Barricaded` : `${entry.label} Secured`;
 }
 
 export function startNextNight(state) {
   const next = state.nightNumber + 1;
   resetForNight(state, next);
   state.phase = PHASE_PLAYING;
-  setStatusMessage(state, `NIGHT ${next} — 3:14 AM. Don't let them in.`, 3.8);
+  setStatusMessage(state, `PREPARE THE HOUSE — Lock doors & drag furniture [G] before 3:14 AM!`, 4.0);
   return state;
+}
+
+export function toggleGrabFurniture(state, player) {
+  if (player.grabbedFurnitureId >= 0) {
+    const f = state.furniture[player.grabbedFurnitureId];
+    if (f) {
+      f.grabbedBy = -1;
+      updateFurnitureBarricades(state);
+      if (f.barricadingEntryId >= 0) {
+        const e = state.entryPoints[f.barricadingEntryId];
+        setStatusMessage(state, `${f.label} barricading ${e.label}! (+${f.mass.toFixed(1)} mass)`, 2.2);
+      } else {
+        setStatusMessage(state, `Released ${f.label}.`, 1.2);
+      }
+    }
+    player.grabbedFurnitureId = -1;
+    return true;
+  }
+
+  const targetId = player.lookingAtFurnitureId >= 0
+    ? player.lookingAtFurnitureId
+    : findLookedAtFurniture(state, player);
+  if (targetId < 0) return false;
+  const f = state.furniture[targetId];
+  f.grabbedBy = player.id;
+  player.grabbedFurnitureId = targetId;
+  setStatusMessage(state, `Dragging ${f.label} — [G] to drop against a door/window`, 2.2);
+  pushAudioEvent(state, AUDIO_FURNITURE_DRAG, 0, 0.55, 0.95);
+  return true;
 }
 
 export function attemptOpenEntry(state, entryId) {
@@ -191,7 +343,6 @@ export function attemptOpenEntry(state, entryId) {
     return { breached: true, monsterKind: kind };
   }
 
-  // Empty doorway — eerie draft & sanity drop
   pushAudioEvent(state, AUDIO_DOOR_CREAK_OPEN, pan, 0.72, 1.0);
   player.sanity = Math.max(0, player.sanity - 8);
   entry.locked = false;
@@ -213,7 +364,6 @@ function completeEntryInteraction(state, player, entry) {
     return;
   }
 
-  // Securing an entry while a mimic is knocking counts as resisting the lure!
   if (entry.mimicPleaActive) {
     state.tricksResisted++;
     entry.mimicPleaActive = false;
@@ -254,11 +404,8 @@ function completeEntryInteraction(state, player, entry) {
     }
   }
 
-  if (state.simTime - entry.lastCheckedTime < 7.5) {
-    entry.checkCountWindow++;
-  } else {
-    entry.checkCountWindow = 1;
-  }
+  if (state.simTime - entry.lastCheckedTime < 7.5) entry.checkCountWindow++;
+  else entry.checkCountWindow = 1;
   entry.lastCheckedTime = state.simTime;
 }
 
@@ -287,7 +434,8 @@ function stepPlayer(state, player, input, dt) {
   }
 
   if (player.flashlightOn) {
-    player.battery = Math.max(0, player.battery - (state.powerOn ? 0.5 : 1.25) * dt);
+    const drainRate = state.prepActive ? 0.15 : state.powerOn ? 0.5 : 1.25;
+    player.battery = Math.max(0, player.battery - drainRate * dt);
     if (player.battery <= 0) player.flashlightOn = false;
   } else {
     player.battery = Math.min(100, player.battery + (state.powerOn ? 3.5 : 1.4) * dt);
@@ -302,13 +450,14 @@ function stepPlayer(state, player, input, dt) {
 
   const mag = Math.hypot(moveF, moveR);
   player.isMoving = mag > 0.01;
-  const wantSprint = input.sprint && player.isMoving && player.stamina > 2;
+  const dragging = player.grabbedFurnitureId >= 0;
+  const wantSprint = !dragging && input.sprint && player.isMoving && player.stamina > 2;
   player.isSprinting = wantSprint;
   player.stamina = wantSprint
     ? Math.max(0, player.stamina - PLAYER_STAMINA_DRAIN * dt)
     : Math.min(PLAYER_MAX_STAMINA, player.stamina + PLAYER_STAMINA_REGEN * dt);
 
-  const speed = wantSprint ? PLAYER_SPRINT_SPEED : PLAYER_WALK_SPEED;
+  const speed = dragging ? PLAYER_WALK_SPEED * 0.68 : wantSprint ? PLAYER_SPRINT_SPEED : PLAYER_WALK_SPEED;
   if (player.isMoving) {
     moveF /= mag;
     moveR /= mag;
@@ -320,9 +469,13 @@ function stepPlayer(state, player, input, dt) {
     player.vz = (fz * moveF + rz * moveR) * speed;
 
     const nextX = player.x + player.vx * dt;
-    if (!collidesWithWorld(nextX, player.z, PLAYER_RADIUS)) player.x = nextX;
+    if (!collidesPlayerWithWorld(state, nextX, player.z, PLAYER_RADIUS, player.grabbedFurnitureId)) {
+      player.x = nextX;
+    }
     const nextZ = player.z + player.vz * dt;
-    if (!collidesWithWorld(player.x, nextZ, PLAYER_RADIUS)) player.z = nextZ;
+    if (!collidesPlayerWithWorld(state, player.x, nextZ, PLAYER_RADIUS, player.grabbedFurnitureId)) {
+      player.z = nextZ;
+    }
 
     player.walkPhase += dt * (wantSprint ? 13.5 : 8.5);
     player.footstepAccum += dt * (wantSprint ? 2.5 : 1.55);
@@ -334,6 +487,42 @@ function stepPlayer(state, player, input, dt) {
     player.vx = 0;
     player.vz = 0;
     player.footstepAccum = 0.4;
+  }
+
+  // Handle [G] grab/drop moveable furniture
+  player.lookingAtFurnitureId = findLookedAtFurniture(state, player);
+  if (input.grabFurnitureJustPressed) {
+    toggleGrabFurniture(state, player);
+  }
+
+  // Slide grabbed furniture smoothly ahead of player with wall/furniture AABB clamping
+  player.dragAudioCooldown = Math.max(0, player.dragAudioCooldown - dt);
+  if (player.grabbedFurnitureId >= 0) {
+    const f = state.furniture[player.grabbedFurnitureId];
+    const fx = -Math.sin(player.yaw);
+    const fz = -Math.cos(player.yaw);
+    const holdDist = 1.15 + Math.max(f.w, f.d) * 0.42;
+    const targetX = player.x + fx * holdDist;
+    const targetZ = player.z + fz * holdDist;
+    const lerp = Math.min(1, dt * 10.5);
+    const oldX = f.x;
+    const oldZ = f.z;
+
+    const candX = f.x + (targetX - f.x) * lerp;
+    if (!collidesFurnitureWithWorld(state, candX, f.z, f.w, f.d, f.id)) {
+      f.x = candX;
+    }
+    const candZ = f.z + (targetZ - f.z) * lerp;
+    if (!collidesFurnitureWithWorld(state, f.x, candZ, f.w, f.d, f.id)) {
+      f.z = candZ;
+    }
+
+    const movedDist = Math.hypot(f.x - oldX, f.z - oldZ);
+    if (movedDist > 0.015 && player.dragAudioCooldown <= 0) {
+      player.dragAudioCooldown = 0.28;
+      pushAudioEvent(state, AUDIO_FURNITURE_DRAG, 0, Math.min(0.75, 0.3 + movedDist * 4), randRange(state.rng, 0.85, 1.08));
+    }
+    updateFurnitureBarricades(state);
   }
 
   player.roomName = findRoomName(player.x, player.z);
@@ -349,13 +538,11 @@ function stepPlayer(state, player, input, dt) {
   if (lookId >= 0) {
     const entry = state.entryPoints[lookId];
 
-    // [O] Open / Check Door — falling for mimic plea triggers instant breach!
     if (input.openDoorJustPressed && (entry.kind === ENTRY_DOOR || entry.kind === ENTRY_WINDOW || entry.kind === ENTRY_HATCH)) {
       attemptOpenEntry(state, entry.id);
       return;
     }
 
-    // [Q] Peek Door / Window — reveals mimic visual/behavioral tell!
     if (input.peepJustPressed && (entry.kind === ENTRY_DOOR || entry.kind === ENTRY_WINDOW)) {
       player.peepingEntryId = entry.id;
       entry.lastCheckedTime = state.simTime;
@@ -405,7 +592,6 @@ function chooseMonsterTargetEntry(state, monster) {
     if (monster.kind === MONSTER_NEIGHBOR && e.kind === ENTRY_DOOR) w += 0.85;
     if (monster.kind === MONSTER_CLOWN && e.kind === ENTRY_WINDOW) w += 0.65;
     if (monster.kind === MONSTER_ANTLERED && (e.kind === ENTRY_DOOR || e.kind === ENTRY_HATCH)) w += 0.5;
-    if (monster.kind === MONSTER_EYELESS && (i === 0 || e.kind === ENTRY_WINDOW)) w += 0.45;
     if (w > bestWeight) {
       bestWeight = w;
       bestId = i;
@@ -428,13 +614,12 @@ function moveTowards(monster, tx, tz, speed, dt) {
 }
 
 function stepMonster(state, monster, dt) {
-  if (!monster.active) return;
+  if (!monster.active || state.prepActive) return;
 
   if (monster.scareOverrideTimer > 0) {
     monster.scareOverrideTimer = Math.max(0, monster.scareOverrideTimer - dt);
   }
 
-  // Shadow Intruder flickers in and out of visibility
   if (monster.kind === MONSTER_SHADOW) {
     monster.flickerHidden = Math.sin(state.simTime * 19.3 + monster.x) > 0.62 && !state.photosensitiveMode;
   } else {
@@ -449,7 +634,6 @@ function stepMonster(state, monster, dt) {
   const baseSpeed = monster.kind === MONSTER_ANTLERED ? 2.55 : monster.kind === MONSTER_SHADOW ? 2.85 : 2.1;
   const speed = baseSpeed + monster.aggression * 1.35;
 
-  // Clear stale peep flag
   for (let i = 0; i < 7; i++) {
     if (state.entryPoints[i].peepMonsterVisible === monster.kind && monster.peekingAtEntryId !== i) {
       state.entryPoints[i].peepMonsterVisible = -1;
@@ -494,11 +678,11 @@ function stepMonster(state, monster, dt) {
         entry.mimicPleaActive = true;
         entry.mimicPleaText = plea;
         entry.mimicTellText = def.tell;
-        // Shorter patience on later nights
         monster.stateTimer = Math.max(2.6, randRange(state.rng, 4.4, 6.8) - (state.nightNumber - 1) * 0.45);
         monster.yaw = Math.atan2(entry.x - monster.x, entry.z - monster.z);
 
         const pan = computeStereoPan(player, entry.x, entry.z);
+        pushNoisePing(state, entry.x, entry.z, 'knock');
         if (entry.id === 0 && (monster.kind === MONSTER_NEIGHBOR || nextRandom(state.rng) < 0.45)) {
           pushAudioEvent(state, AUDIO_DOORBELL, pan, 0.85, 1.0);
         } else {
@@ -521,7 +705,6 @@ function stepMonster(state, monster, dt) {
       entry.monsterPressure = Math.min(1, entry.monsterPressure + dt * 0.42);
       entry.peepMonsterVisible = monster.kind;
 
-      // If secured and player refused to open, higher chance to retreat
       if (getEntrySecurityScore(entry) > 0.75 && monster.stateTimer < 1.2 && nextRandom(state.rng) < 0.45 * dt) {
         state.tricksResisted++;
         entry.mimicPleaActive = false;
@@ -553,8 +736,26 @@ function stepMonster(state, monster, dt) {
       if (monster.attackCooldown <= 0) {
         const pan = computeStereoPan(player, entry.x, entry.z);
         entry.rattleTimer = 0.55;
+        pushNoisePing(state, entry.x, entry.z, 'attack');
+
+        // Shake any furniture piece barricading this entry point!
+        if (entry.furnitureBarricaded) {
+          for (let fi = 0; fi < state.furniture.length; fi++) {
+            if (state.furniture[fi].barricadingEntryId === entry.id) {
+              state.furniture[fi].shakeTimer = 0.55;
+            }
+          }
+        }
+
         const sec = getEntrySecurityScore(entry);
-        const baseDmg = (10 + monster.aggression * 15) * (sec < 0.2 ? 1.5 : sec < 0.6 ? 1.05 : 0.68);
+        const furnFactor = entry.furnitureBarricaded
+          ? Math.max(0.32, 1 - Math.min(0.68, entry.furnitureReinforce * 0.16))
+          : 1.0;
+        const baseDmg =
+          (10 + monster.aggression * 15) *
+          (sec < 0.2 ? 1.5 : sec < 0.6 ? 1.05 : 0.68) *
+          furnFactor;
+
         entry.integrity = Math.max(0, entry.integrity - baseDmg);
 
         if (entry.integrity < 60) entry.cracked = true;
@@ -569,7 +770,13 @@ function stepMonster(state, monster, dt) {
         );
         if (nextRandom(state.rng) < 0.3) state.clockStoppedTimer = Math.max(state.clockStoppedTimer, 1.5);
 
-        setStatusMessage(state, `WARNING: ${entry.label} is being forced!`, 2.2);
+        setStatusMessage(
+          state,
+          entry.furnitureBarricaded
+            ? `WARNING: ${entry.label} slammed — furniture barricade holding!`
+            : `WARNING: ${entry.label} is being forced!`,
+          2.2
+        );
 
         if (entry.integrity <= 0) {
           entry.breached = true;
@@ -582,7 +789,8 @@ function stepMonster(state, monster, dt) {
           return;
         }
 
-        monster.attackCooldown = Math.max(1.25, 3.0 - monster.aggression * 1.4);
+        const slowBonus = entry.furnitureBarricaded ? 0.55 : 0;
+        monster.attackCooldown = Math.max(1.25, 3.0 - monster.aggression * 1.4 + slowBonus);
       }
 
       if (monster.stateTimer <= 0) {
@@ -619,6 +827,17 @@ export function stepSimulation(state, input, dt) {
     if (state.statusMessageTimer === 0) state.statusMessage = '';
   }
 
+  // Decay acoustic noise pings & furniture shake timers
+  for (let i = state.noisePings.length - 1; i >= 0; i--) {
+    state.noisePings[i].age += dt;
+    if (state.noisePings[i].age >= state.noisePings[i].maxAge) state.noisePings.splice(i, 1);
+  }
+  for (let i = 0; i < state.furniture.length; i++) {
+    if (state.furniture[i].shakeTimer > 0) {
+      state.furniture[i].shakeTimer = Math.max(0, state.furniture[i].shakeTimer - dt);
+    }
+  }
+
   if (state.phase === PHASE_LOSE || state.phase === PHASE_WIN || state.phase === PHASE_NIGHT_CLEAR) {
     if (state.scareState.timer > 0) state.scareState.timer = Math.max(0, state.scareState.timer - dt);
     state.scareState.flashAlpha = Math.max(0, state.scareState.flashAlpha - dt * 1.2);
@@ -627,7 +846,6 @@ export function stepSimulation(state, input, dt) {
 
   if (state.phase !== PHASE_PLAYING) {
     state.simTime += dt;
-    // Periodic dramatic lightning on title screen
     state.nextLightningTimer -= dt;
     state.lightningFlash = Math.max(0, state.lightningFlash - dt * 3.4);
     if (state.nextLightningTimer <= 0) {
@@ -639,9 +857,31 @@ export function stepSimulation(state, input, dt) {
 
   state.simTime += dt;
   state.tickCount++;
-  state.nightProgress = Math.min(1, state.simTime / NIGHT_DURATION_SECONDS);
 
-  // Dawn reached (6:00 AM) -> Night Survived or All 5 Nights Survived!
+  // Handle Planning / Prep Phase (3:00 AM -> 3:14 AM)
+  if (state.prepActive) {
+    if (input.skipPrepJustPressed) {
+      skipPrepPhase(state);
+    } else {
+      state.prepTimer = Math.max(0, state.prepTimer - dt);
+      if (state.prepTimer <= 0) {
+        skipPrepPhase(state);
+      }
+    }
+    state.lampFlicker = 0.96 + 0.04 * Math.sin(state.simTime * 5.0);
+    state.threatLevel = 0.08;
+    state.clockTempo = 0.85;
+    for (let i = 0; i < state.players.length; i++) {
+      if (state.players[i].active && i === state.localPlayerId) {
+        stepPlayer(state, state.players[i], input, dt);
+      }
+    }
+    return;
+  }
+
+  state.stormTime += dt;
+  state.nightProgress = Math.min(1, state.stormTime / NIGHT_DURATION_SECONDS);
+
   if (state.nightProgress >= 1.0) {
     state.powerOn = true;
     pushAudioEvent(state, AUDIO_WIN_DAWN, 0, 0.9, 1.0);
@@ -655,7 +895,6 @@ export function stepSimulation(state, input, dt) {
     return;
   }
 
-  // Decay entry timers & compute house integrity
   let totalIntegrity = 0;
   let integrityCount = 0;
   let maxPressure = 0;
@@ -672,10 +911,9 @@ export function stepSimulation(state, input, dt) {
   }
   state.houseIntegrity = integrityCount > 0 ? totalIntegrity / integrityCount : 100;
 
-  // Breaker trip
   if (state.powerOn) {
     state.breakerTripTimer -= dt * (1 + state.nightProgress * 0.45 + (state.nightNumber - 1) * 0.12);
-    if (state.breakerTripTimer <= 0 && state.simTime > 16) {
+    if (state.breakerTripTimer <= 0 && state.stormTime > 16) {
       state.powerOn = false;
       state.entryPoints[7].powerOn = false;
       state.lampBlackoutTimer = 0.9;
@@ -685,7 +923,6 @@ export function stepSimulation(state, input, dt) {
     }
   }
 
-  // Heavy storm lightning + rolling thunder delay
   state.nextLightningTimer -= dt;
   state.lightningFlash = Math.max(0, state.lightningFlash - dt * 3.5);
   if (state.nextLightningTimer <= 0) {
@@ -693,7 +930,6 @@ export function stepSimulation(state, input, dt) {
     state.nextLightningTimer = randRange(state.rng, 7.5, 16.5) * stormFreq;
     state.lightningFlash = state.photosensitiveMode ? 0.32 : 0.95;
     state.pendingThunderDelay = randRange(state.rng, 0.25, 0.9);
-    // Lightning briefly reveals any mimic lurking outside windows/porch!
     for (let i = 0; i < 7; i++) {
       if (state.entryPoints[i].peepMonsterVisible >= 0) {
         state.entryPoints[i].mimicRevealTimer = 2.0;
@@ -707,7 +943,6 @@ export function stepSimulation(state, input, dt) {
     }
   }
 
-  // Lamp flicker
   state.lampBlackoutTimer = Math.max(0, state.lampBlackoutTimer - dt);
   if (state.lampBlackoutTimer > 0) {
     state.lampFlicker = 0.08;
@@ -719,7 +954,6 @@ export function stepSimulation(state, input, dt) {
     state.lampFlicker = baseFlicker * dip;
   }
 
-  // House creaks
   state.nextCreakTimer -= dt;
   if (state.nextCreakTimer <= 0) {
     state.nextCreakTimer = randRange(state.rng, 6.0, 13.0);

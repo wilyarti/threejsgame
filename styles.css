@@ -57,7 +57,7 @@ body {
 }
 
 .card {
-  max-width: 520px;
+  max-width: 540px;
   width: 100%;
   background: rgba(14, 17, 26, 0.92);
   border: 2px solid rgba(255, 255, 255, 0.14);
@@ -199,6 +199,42 @@ kbd {
   color: #ff948e;
 }
 
+.prep-banner {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(14, 24, 38, 0.9);
+  border: 1px solid rgba(114, 198, 255, 0.55);
+  border-radius: 8px;
+  padding: 7px 12px 7px 16px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #cbe9ff;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+  white-space: nowrap;
+}
+
+.btn-skip-prep {
+  background: rgba(76, 201, 240, 0.18);
+  color: #dff5ff;
+  border: 1px solid rgba(76, 201, 240, 0.55);
+  border-radius: 5px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-skip-prep:hover {
+  background: rgba(76, 201, 240, 0.34);
+}
+
 .hud-top-right {
   position: absolute;
   top: 16px;
@@ -237,7 +273,7 @@ kbd {
 
 .toast {
   position: absolute;
-  top: 20px;
+  top: 58px;
   left: 50%;
   transform: translateX(-50%);
   background: rgba(12, 15, 24, 0.85);
@@ -248,6 +284,7 @@ kbd {
   padding: 8px 16px;
   border-radius: 6px;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
 }
 
 .interact {
@@ -278,6 +315,54 @@ kbd {
   width: 0%;
   background: linear-gradient(90deg, #ffb703, #fb8500);
 }
+
+.minimap-panel {
+  position: absolute;
+  right: 18px;
+  bottom: 52px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 8px;
+  background: rgba(8, 12, 20, 0.84);
+  border: 1px solid rgba(130, 165, 210, 0.34);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+
+#minimap-canvas {
+  display: block;
+  width: 220px;
+  height: 220px;
+  border-radius: 5px;
+}
+
+.minimap-legend {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 4px 1px;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: #aebcd1;
+}
+
+.lg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lg-item i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+}
+
+.dot-ok { background: #3dd56d; }
+.dot-furn { background: #38d6f5; }
+.dot-warn { background: #ff9a2e; }
+.dot-open { background: #ff595e; }
 
 .pointer-hint {
   position: absolute;

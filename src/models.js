@@ -1,12 +1,12 @@
-// Procedural Roblox-style blocky 3D model builders + animated STL Shadow Intruder rig.
-// Flat builder functions — zero deep OOP hierarchies.
+// Multi-part realistic house geometry, moveable furniture silhouettes, mimic rigs,
+// and the animated 4-armed Shadow Intruder STL rig.
 
 import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { ENTRY_DOOR, ENTRY_WINDOW, ENTRY_HATCH, ENTRY_BREAKER } from './constants.js';
 import {
   WALL_SEGMENTS,
-  FURNITURE,
+  STATIC_FURNITURE,
   ROOMS,
   TREE_POSITIONS,
   WALL_HEIGHT,
@@ -74,7 +74,6 @@ export function buildPlayerRig(textures, shirtColor = 0x2d68c4) {
 }
 
 export function buildEyelessRig() {
-  // 1) Pale Eyeless Creature — iconic blank pale humanoid with no eyes & long arms
   const root = new THREE.Group();
   const paleMat = new THREE.MeshStandardMaterial({
     color: 0xe6e8eb,
@@ -163,25 +162,19 @@ function createShadowShaderMaterial() {
         float h = clamp(p.y / 3.4, 0.0, 1.0);
         vHeight = h;
 
-        // Breathing stretch concentrated in torso/upper chest
         float breathWave = sin(uTime * 2.1) * uBreath;
         p.y += breathWave * h * 1.15;
         p.x *= 1.0 + breathWave * 0.45 * sin(h * 3.14159);
 
-        // Slow unnatural side-to-side sway (weighted strongly toward upper body & head)
         float h2 = h * h;
         p.x += sin(uTime * 1.15) * uSway * h2;
-
-        // Predatory forward hunch toward +Z (stronger while stalking / peeking)
         p.z += h2 * uHunch;
 
-        // Independent eerie wave/twitch on all four outstretched arms
         float armMask = smoothstep(0.28, 0.85, abs(p.x)) * smoothstep(0.22, 0.72, h);
         float armSide = sign(p.x);
         p.y += sin(uTime * 3.2 + p.y * 2.4 + armSide) * uArmWave * armMask;
         p.z += cos(uTime * 2.5 + p.x * 3.1) * uArmWave * 0.85 * armMask;
 
-        // Head twitch & jerky spasm impulses (peaks on scares / erratic idle)
         float headMask = smoothstep(0.76, 0.96, h);
         float spasm = sin(uTime * 37.0) * cos(uTime * 19.0);
         p.x += spasm * (uTwitch * 0.075 * headMask + uScare * 0.095 * h);
@@ -207,19 +200,16 @@ function createShadowShaderMaterial() {
         float ndotv = clamp(dot(n, v), 0.0, 1.0);
         float fresnel = pow(1.0 - ndotv, 2.6);
 
-        // Deep matte void/charcoal core with subtle cold storm rim lighting
-        vec3 coreColor = vec3(0.025, 0.028, 0.042);
-        vec3 moonRim = vec3(0.32, 0.48, 0.78);
-        vec3 lightningRim = vec3(0.85, 0.93, 1.0);
+        vec3 coreColor = vec3(0.02, 0.024, 0.036);
+        vec3 moonRim = vec3(0.36, 0.54, 0.86);
+        vec3 lightningRim = vec3(0.9, 0.96, 1.0);
         vec3 scareRim = vec3(0.95, 0.2, 0.24);
 
         vec3 rimColor = mix(moonRim, lightningRim, clamp(uLightning, 0.0, 1.0));
         rimColor = mix(rimColor, scareRim, clamp(uScare, 0.0, 1.0));
 
-        float rimStrength = 0.55 + uLightning * 1.4 + uScare * 0.95;
+        float rimStrength = 0.65 + uLightning * 1.45 + uScare * 1.0;
         vec3 color = coreColor + rimColor * fresnel * rimStrength;
-
-        // Slight top silhouette lift so the gaping jaw & 4 arms stay readable in fog
         color += rimColor * (vHeight * 0.04 + uLightning * 0.14);
 
         gl_FragColor = vec4(color, 1.0);
@@ -230,11 +220,7 @@ function createShadowShaderMaterial() {
 }
 
 export function buildShadowRig() {
-  // 2) Shadow Intruder — loads custom 4-armed STL (assets/shadow_intruder.stl) with
-  // GPU vertex-shader organic animation + Fresnel rim glow, plus procedural fallback.
   const root = new THREE.Group();
-
-  // Procedural fallback group (shown while STL loads or if loading fails)
   const fallbackGroup = new THREE.Group();
   const voidMat = new THREE.MeshBasicMaterial({ color: 0x050508 });
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0xf4f7ff });
@@ -242,7 +228,6 @@ export function buildShadowRig() {
   const torso = makeBox(0.74, 1.56, 0.34, voidMat, false, false);
   torso.position.y = 1.88;
   fallbackGroup.add(torso);
-
   const head = makeBox(0.56, 0.64, 0.44, voidMat, false, false);
   head.position.y = 2.98;
   fallbackGroup.add(head);
@@ -277,7 +262,6 @@ export function buildShadowRig() {
 
   root.add(fallbackGroup);
 
-  // Pinprick glowing white eyes (shared with STL once loaded)
   const eyeGroup = new THREE.Group();
   const eyeL = makeBox(0.06, 0.045, 0.04, eyeMat, false, false);
   eyeL.position.set(-0.09, 3.16, 0.24);
@@ -303,12 +287,10 @@ export function buildShadowRig() {
     stlLoaded: false,
   };
 
-  // Async load assets/shadow_intruder.stl (binary 40k tri model, ~1.91 MB)
   const loader = new STLLoader();
   loader.load(
     './assets/shadow_intruder.stl',
     (rawGeo) => {
-      // Rotate from Blender Z-up (-Y front) -> Three.js Y-up (+Z front)
       rawGeo.rotateX(-Math.PI / 2);
       rawGeo.computeBoundingBox();
       const box = rawGeo.boundingBox;
@@ -317,9 +299,7 @@ export function buildShadowRig() {
       box.getSize(size);
       box.getCenter(center);
 
-      // Center X/Z, place feet at Y = 0, normalize height to 3.40 units
-      const targetHeight = 3.4;
-      const scale = size.y > 0.0001 ? targetHeight / size.y : 1.0;
+      const scale = size.y > 0.0001 ? 3.4 / size.y : 1.0;
       rawGeo.translate(-center.x, -box.min.y, -center.z);
       rawGeo.scale(scale, scale, scale);
       rawGeo.computeVertexNormals();
@@ -327,7 +307,7 @@ export function buildShadowRig() {
       const mesh = new THREE.Mesh(rawGeo, shadowMat);
       mesh.castShadow = false;
       mesh.receiveShadow = false;
-      mesh.frustumCulled = false; // prevent clipping under vertex-shader lunge
+      mesh.frustumCulled = false;
 
       root.add(mesh);
       fallbackGroup.visible = false;
@@ -336,7 +316,6 @@ export function buildShadowRig() {
     },
     undefined,
     () => {
-      // Silent graceful fallback to procedural silhouette rig if STL fails to load
       fallbackGroup.visible = true;
     }
   );
@@ -345,40 +324,22 @@ export function buildShadowRig() {
 }
 
 export function buildClownRig(textures) {
-  // 3) The Mimic Clown — chalk-white grinning mimic with red hair, ruffled collar, red balloon
   const root = new THREE.Group();
   const suitMat = new THREE.MeshStandardMaterial({ color: 0xc9c4c2, roughness: 0.72 });
   const skinMat = new THREE.MeshStandardMaterial({ color: 0xf2eef0, roughness: 0.55 });
-  const faceMat = new THREE.MeshStandardMaterial({
-    map: textures.clownFace,
-    emissive: 0x301010,
-    emissiveIntensity: 0.5,
-    roughness: 0.48,
-  });
-  const redMat = new THREE.MeshStandardMaterial({
-    color: 0xc81628,
-    emissive: 0x3a0508,
-    emissiveIntensity: 0.35,
-    roughness: 0.42,
-  });
+  const faceMat = new THREE.MeshStandardMaterial({ map: textures.clownFace, emissive: 0x301010, emissiveIntensity: 0.5, roughness: 0.48 });
+  const redMat = new THREE.MeshStandardMaterial({ color: 0xc81628, emissive: 0x3a0508, emissiveIntensity: 0.35, roughness: 0.42 });
   const ruffMat = new THREE.MeshStandardMaterial({ color: 0xe6e0dd, roughness: 0.8 });
-  const balloonMat = new THREE.MeshStandardMaterial({
-    color: 0xd91122,
-    emissive: 0x50040a,
-    emissiveIntensity: 0.45,
-    roughness: 0.18,
-  });
+  const balloonMat = new THREE.MeshStandardMaterial({ color: 0xd91122, emissive: 0x50040a, emissiveIntensity: 0.45, roughness: 0.16 });
 
   const torso = makeBox(0.92, 1.05, 0.52, suitMat);
   torso.position.y = 1.38;
   root.add(torso);
-
   for (let i = 0; i < 3; i++) {
     const pom = makeBox(0.14, 0.14, 0.1, redMat);
     pom.position.set(0, 1.62 - i * 0.24, 0.29);
     root.add(pom);
   }
-
   for (let i = 0; i < 8; i++) {
     const ang = (i / 8) * Math.PI * 2;
     const ruff = makeBox(0.26, 0.18, 0.26, ruffMat);
@@ -386,7 +347,6 @@ export function buildClownRig(textures) {
     ruff.rotation.y = ang;
     root.add(ruff);
   }
-
   const head = new THREE.Mesh(
     new THREE.BoxGeometry(0.72, 0.76, 0.68),
     [skinMat, skinMat, skinMat, skinMat, faceMat, skinMat]
@@ -395,216 +355,219 @@ export function buildClownRig(textures) {
   head.castShadow = true;
   root.add(head);
 
-  const hairL = makeBox(0.28, 0.48, 0.58, redMat);
-  hairL.position.set(-0.46, 2.42, -0.05);
-  const hairR = makeBox(0.28, 0.48, 0.58, redMat);
-  hairR.position.set(0.46, 2.42, -0.05);
-  const hairBack = makeBox(0.76, 0.42, 0.28, redMat);
-  hairBack.position.set(0, 2.45, -0.34);
+  const hairL = makeBox(0.28, 0.48, 0.58, redMat); hairL.position.set(-0.46, 2.42, -0.05);
+  const hairR = makeBox(0.28, 0.48, 0.58, redMat); hairR.position.set(0.46, 2.42, -0.05);
+  const hairBack = makeBox(0.76, 0.42, 0.28, redMat); hairBack.position.set(0, 2.45, -0.34);
   root.add(hairL, hairR, hairBack);
 
   const eyeGlow = new THREE.PointLight(0xffaa33, 2.0, 4.2);
   eyeGlow.position.set(0, 2.38, 0.52);
   root.add(eyeGlow);
 
-  const leftArmPivot = new THREE.Group();
-  leftArmPivot.position.set(-0.68, 1.82, 0);
-  const leftArm = makeBox(0.36, 1.05, 0.36, suitMat);
-  leftArm.position.y = -0.45;
-  leftArmPivot.add(leftArm);
-  const leftHand = makeBox(0.3, 0.26, 0.3, skinMat);
-  leftHand.position.y = -1.0;
-  leftArmPivot.add(leftHand);
+  const leftArmPivot = new THREE.Group(); leftArmPivot.position.set(-0.68, 1.82, 0);
+  const leftArm = makeBox(0.36, 1.05, 0.36, suitMat); leftArm.position.y = -0.45; leftArmPivot.add(leftArm);
+  const leftHand = makeBox(0.3, 0.26, 0.3, skinMat); leftHand.position.y = -1.0; leftArmPivot.add(leftHand);
   root.add(leftArmPivot);
 
-  const rightArmPivot = new THREE.Group();
-  rightArmPivot.position.set(0.68, 1.82, 0);
-  const rightArm = makeBox(0.36, 1.05, 0.36, suitMat);
-  rightArm.position.y = -0.45;
-  rightArmPivot.add(rightArm);
-  const rightHand = makeBox(0.3, 0.26, 0.3, skinMat);
-  rightHand.position.y = -1.0;
-  rightArmPivot.add(rightHand);
-
+  const rightArmPivot = new THREE.Group(); rightArmPivot.position.set(0.68, 1.82, 0);
+  const rightArm = makeBox(0.36, 1.05, 0.36, suitMat); rightArm.position.y = -0.45; rightArmPivot.add(rightArm);
+  const rightHand = makeBox(0.3, 0.26, 0.3, skinMat); rightHand.position.y = -1.0; rightArmPivot.add(rightHand);
   const stringMesh = makeBox(0.02, 1.4, 0.02, new THREE.MeshBasicMaterial({ color: 0xe8e8e8 }), false, false);
-  stringMesh.position.set(0.1, -0.3, 0.22);
-  rightArmPivot.add(stringMesh);
-  const balloon = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), balloonMat);
-  balloon.position.set(0.12, 0.55, 0.24);
-  balloon.scale.set(0.95, 1.12, 0.95);
-  rightArmPivot.add(balloon);
+  stringMesh.position.set(0.1, -0.3, 0.22); rightArmPivot.add(stringMesh);
+  const balloon = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 12), balloonMat);
+  balloon.position.set(0.12, 0.55, 0.24); balloon.scale.set(0.95, 1.12, 0.95); rightArmPivot.add(balloon);
   root.add(rightArmPivot);
 
-  const leftLegPivot = new THREE.Group();
-  leftLegPivot.position.set(-0.24, 0.9, 0);
-  const leftLeg = makeBox(0.4, 0.9, 0.42, suitMat);
-  leftLeg.position.y = -0.45;
-  leftLegPivot.add(leftLeg);
-  root.add(leftLegPivot);
-
-  const rightLegPivot = new THREE.Group();
-  rightLegPivot.position.set(0.24, 0.9, 0);
-  const rightLeg = makeBox(0.4, 0.9, 0.42, suitMat);
-  rightLeg.position.y = -0.45;
-  rightLegPivot.add(rightLeg);
-  root.add(rightLegPivot);
+  const leftLegPivot = new THREE.Group(); leftLegPivot.position.set(-0.24, 0.9, 0);
+  const leftLeg = makeBox(0.4, 0.9, 0.42, suitMat); leftLeg.position.y = -0.45; leftLegPivot.add(leftLeg); root.add(leftLegPivot);
+  const rightLegPivot = new THREE.Group(); rightLegPivot.position.set(0.24, 0.9, 0);
+  const rightLeg = makeBox(0.4, 0.9, 0.42, suitMat); rightLeg.position.y = -0.45; rightLegPivot.add(rightLeg); root.add(rightLegPivot);
 
   return { root, head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot, balloon, faceY: 2.34 };
 }
 
 export function buildWendigoRig() {
-  // 4) The Antlered Mimic — tall gaunt dark-brown stalker with branching antlers
   const root = new THREE.Group();
   const bodyMat = new THREE.MeshStandardMaterial({ color: 0x3b302a, roughness: 0.9 });
   const boneMat = new THREE.MeshStandardMaterial({ color: 0xc2b9a8, roughness: 0.72 });
   const antlerMat = new THREE.MeshStandardMaterial({ color: 0x261c17, roughness: 0.92 });
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0xbff4ff });
 
-  const torso = makeBox(0.76, 1.48, 0.44, bodyMat);
-  torso.position.y = 2.02;
-  root.add(torso);
-
+  const torso = makeBox(0.76, 1.48, 0.44, bodyMat); torso.position.y = 2.02; root.add(torso);
   for (let i = 0; i < 4; i++) {
-    const rib = makeBox(0.68, 0.08, 0.48, boneMat);
-    rib.position.y = 2.38 - i * 0.22;
-    root.add(rib);
+    const rib = makeBox(0.68, 0.08, 0.48, boneMat); rib.position.y = 2.38 - i * 0.22; root.add(rib);
   }
-
-  const head = makeBox(0.56, 0.68, 0.72, boneMat);
-  head.position.set(0, 3.04, 0.14);
-  root.add(head);
-
-  const eyeL = makeBox(0.12, 0.12, 0.08, eyeMat, false, false);
-  eyeL.position.set(-0.15, 3.12, 0.49);
-  const eyeR = eyeL.clone();
-  eyeR.position.x = 0.15;
-  root.add(eyeL, eyeR);
-
-  const eyeGlow = new THREE.PointLight(0x88e5ff, 2.0, 4.8);
-  eyeGlow.position.set(0, 3.1, 0.65);
-  root.add(eyeGlow);
+  const head = makeBox(0.56, 0.68, 0.72, boneMat); head.position.set(0, 3.04, 0.14); root.add(head);
+  const eyeL = makeBox(0.12, 0.12, 0.08, eyeMat, false, false); eyeL.position.set(-0.15, 3.12, 0.49);
+  const eyeR = eyeL.clone(); eyeR.position.x = 0.15; root.add(eyeL, eyeR);
+  const eyeGlow = new THREE.PointLight(0x88e5ff, 2.0, 4.8); eyeGlow.position.set(0, 3.1, 0.65); root.add(eyeGlow);
 
   for (const side of [-1, 1]) {
-    const main = makeBox(0.1, 1.15, 0.1, antlerMat);
-    main.position.set(side * 0.36, 3.72, 0.02);
-    main.rotation.z = side * -0.42;
-    root.add(main);
-    const branch1 = makeBox(0.08, 0.65, 0.08, antlerMat);
-    branch1.position.set(side * 0.66, 3.92, 0.08);
-    branch1.rotation.z = side * -0.82;
-    branch1.rotation.x = 0.28;
-    root.add(branch1);
-    const branch2 = makeBox(0.08, 0.55, 0.08, antlerMat);
-    branch2.position.set(side * 0.48, 4.24, -0.08);
-    branch2.rotation.z = side * 0.18;
-    root.add(branch2);
+    const main = makeBox(0.1, 1.15, 0.1, antlerMat); main.position.set(side * 0.36, 3.72, 0.02); main.rotation.z = side * -0.42; root.add(main);
+    const branch1 = makeBox(0.08, 0.65, 0.08, antlerMat); branch1.position.set(side * 0.66, 3.92, 0.08); branch1.rotation.z = side * -0.82; branch1.rotation.x = 0.28; root.add(branch1);
+    const branch2 = makeBox(0.08, 0.55, 0.08, antlerMat); branch2.position.set(side * 0.48, 4.24, -0.08); branch2.rotation.z = side * 0.18; root.add(branch2);
   }
 
-  const leftArmPivot = new THREE.Group();
-  leftArmPivot.position.set(-0.56, 2.66, 0);
-  const leftArm = makeBox(0.24, 1.68, 0.24, bodyMat);
-  leftArm.position.y = -0.8;
-  leftArmPivot.add(leftArm);
-  const leftClaw = makeBox(0.28, 0.26, 0.32, boneMat);
-  leftClaw.position.set(0, -1.68, 0.08);
-  leftArmPivot.add(leftClaw);
-  root.add(leftArmPivot);
-
-  const rightArmPivot = new THREE.Group();
-  rightArmPivot.position.set(0.56, 2.66, 0);
-  const rightArm = makeBox(0.24, 1.68, 0.24, bodyMat);
-  rightArm.position.y = -0.8;
-  rightArmPivot.add(rightArm);
-  const rightClaw = makeBox(0.28, 0.26, 0.32, boneMat);
-  rightClaw.position.set(0, -1.68, 0.08);
-  rightArmPivot.add(rightClaw);
-  root.add(rightArmPivot);
-
-  const leftLegPivot = new THREE.Group();
-  leftLegPivot.position.set(-0.22, 1.32, 0);
-  const leftLeg = makeBox(0.26, 1.32, 0.28, bodyMat);
-  leftLeg.position.y = -0.66;
-  leftLegPivot.add(leftLeg);
-  root.add(leftLegPivot);
-
-  const rightLegPivot = new THREE.Group();
-  rightLegPivot.position.set(0.22, 1.32, 0);
-  const rightLeg = makeBox(0.26, 1.32, 0.28, bodyMat);
-  rightLeg.position.y = -0.66;
-  rightLegPivot.add(rightLeg);
-  root.add(rightLegPivot);
+  const leftArmPivot = new THREE.Group(); leftArmPivot.position.set(-0.56, 2.66, 0);
+  const leftArm = makeBox(0.24, 1.68, 0.24, bodyMat); leftArm.position.y = -0.8; leftArmPivot.add(leftArm);
+  const leftClaw = makeBox(0.28, 0.26, 0.32, boneMat); leftClaw.position.set(0, -1.68, 0.08); leftArmPivot.add(leftClaw); root.add(leftArmPivot);
+  const rightArmPivot = new THREE.Group(); rightArmPivot.position.set(0.56, 2.66, 0);
+  const rightArm = makeBox(0.24, 1.68, 0.24, bodyMat); rightArm.position.y = -0.8; rightArmPivot.add(rightArm);
+  const rightClaw = makeBox(0.28, 0.26, 0.32, boneMat); rightClaw.position.set(0, -1.68, 0.08); rightArmPivot.add(rightClaw); root.add(rightArmPivot);
+  const leftLegPivot = new THREE.Group(); leftLegPivot.position.set(-0.22, 1.32, 0);
+  const leftLeg = makeBox(0.26, 1.32, 0.28, bodyMat); leftLeg.position.y = -0.66; leftLegPivot.add(leftLeg); root.add(leftLegPivot);
+  const rightLegPivot = new THREE.Group(); rightLegPivot.position.set(0.22, 1.32, 0);
+  const rightLeg = makeBox(0.26, 1.32, 0.28, bodyMat); rightLeg.position.y = -0.66; rightLegPivot.add(rightLeg); root.add(rightLegPivot);
 
   return { root, head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot, faceY: 3.04 };
 }
 
 export function buildNeighborRig() {
-  // 5) The Neighbor / Doorstep Mimic — deceptively normal figure in a raincoat/hood
   const root = new THREE.Group();
-  const coatMat = new THREE.MeshStandardMaterial({ color: 0xb59c40, roughness: 0.55 });
+  const coatMat = new THREE.MeshStandardMaterial({ color: 0xb59c40, roughness: 0.45 });
   const skinMat = new THREE.MeshStandardMaterial({ color: 0xd9cbb8, roughness: 0.65 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x1b1d22, roughness: 0.8 });
 
-  const torso = makeBox(0.92, 1.12, 0.52, coatMat);
-  torso.position.y = 1.36;
-  root.add(torso);
-
-  const hood = makeBox(0.7, 0.68, 0.66, coatMat);
-  hood.position.set(0, 2.22, -0.05);
-  root.add(hood);
-
-  const head = makeBox(0.5, 0.52, 0.48, skinMat);
-  head.position.set(0, 2.18, 0.08);
-  root.add(head);
-
-  const eyeL = makeBox(0.08, 0.05, 0.04, darkMat, false, false);
-  eyeL.position.set(-0.12, 2.24, 0.33);
-  const eyeR = eyeL.clone();
-  eyeR.position.x = 0.12;
-  const mouth = makeBox(0.22, 0.04, 0.04, darkMat, false, false);
-  mouth.position.set(0, 2.04, 0.33);
+  const torso = makeBox(0.92, 1.12, 0.52, coatMat); torso.position.y = 1.36; root.add(torso);
+  const hood = makeBox(0.7, 0.68, 0.66, coatMat); hood.position.set(0, 2.22, -0.05); root.add(hood);
+  const head = makeBox(0.5, 0.52, 0.48, skinMat); head.position.set(0, 2.18, 0.08); root.add(head);
+  const eyeL = makeBox(0.08, 0.05, 0.04, darkMat, false, false); eyeL.position.set(-0.12, 2.24, 0.33);
+  const eyeR = eyeL.clone(); eyeR.position.x = 0.12;
+  const mouth = makeBox(0.22, 0.04, 0.04, darkMat, false, false); mouth.position.set(0, 2.04, 0.33);
   root.add(eyeL, eyeR, mouth);
 
-  const leftArmPivot = new THREE.Group();
-  leftArmPivot.position.set(-0.66, 1.82, 0);
-  const leftArm = makeBox(0.36, 0.96, 0.36, coatMat);
-  leftArm.position.y = -0.44;
-  leftArmPivot.add(leftArm);
-  root.add(leftArmPivot);
-
-  const rightArmPivot = new THREE.Group();
-  rightArmPivot.position.set(0.66, 1.82, 0);
-  const rightArm = makeBox(0.36, 0.96, 0.36, coatMat);
-  rightArm.position.y = -0.44;
-  rightArmPivot.add(rightArm);
-  root.add(rightArmPivot);
-
-  const leftLegPivot = new THREE.Group();
-  leftLegPivot.position.set(-0.24, 0.82, 0);
-  const leftLeg = makeBox(0.38, 0.82, 0.4, darkMat);
-  leftLeg.position.y = -0.41;
-  leftLegPivot.add(leftLeg);
-  root.add(leftLegPivot);
-
-  const rightLegPivot = new THREE.Group();
-  rightLegPivot.position.set(0.24, 0.82, 0);
-  const rightLeg = makeBox(0.38, 0.82, 0.4, darkMat);
-  rightLeg.position.y = -0.41;
-  rightLegPivot.add(rightLeg);
-  root.add(rightLegPivot);
+  const leftArmPivot = new THREE.Group(); leftArmPivot.position.set(-0.66, 1.82, 0);
+  const leftArm = makeBox(0.36, 0.96, 0.36, coatMat); leftArm.position.y = -0.44; leftArmPivot.add(leftArm); root.add(leftArmPivot);
+  const rightArmPivot = new THREE.Group(); rightArmPivot.position.set(0.66, 1.82, 0);
+  const rightArm = makeBox(0.36, 0.96, 0.36, coatMat); rightArm.position.y = -0.44; rightArmPivot.add(rightArm); root.add(rightArmPivot);
+  const leftLegPivot = new THREE.Group(); leftLegPivot.position.set(-0.24, 0.82, 0);
+  const leftLeg = makeBox(0.38, 0.82, 0.4, darkMat); leftLeg.position.y = -0.41; leftLegPivot.add(leftLeg); root.add(leftLegPivot);
+  const rightLegPivot = new THREE.Group(); rightLegPivot.position.set(0.24, 0.82, 0);
+  const rightLeg = makeBox(0.38, 0.82, 0.4, darkMat); rightLeg.position.y = -0.41; rightLegPivot.add(rightLeg); root.add(rightLegPivot);
 
   return { root, head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot, faceY: 2.18 };
 }
 
+export function buildMoveableFurnitureMeshes(scene, furnitureList, textures) {
+  const handles = [];
+  const legMat = new THREE.MeshStandardMaterial({ color: 0x2a1c13, roughness: 0.72 });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xc9a24b, metalness: 0.82, roughness: 0.28 });
+
+  for (let i = 0; i < furnitureList.length; i++) {
+    const f = furnitureList[i];
+    const g = new THREE.Group();
+    g.position.set(f.x, 0, f.z);
+
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: f.color,
+      map: f.kind === 'cabinet' ? null : textures.woodBoard,
+      bumpMap: f.kind === 'cabinet' ? null : textures.woodDoorBump,
+      bumpScale: 0.02,
+      roughness: f.kind === 'cabinet' ? 0.38 : f.kind === 'sofa' || f.kind === 'armchair' ? 0.88 : 0.65,
+      metalness: f.kind === 'cabinet' ? 0.65 : 0.05,
+    });
+
+    if (f.kind === 'sofa' || f.kind === 'armchair') {
+      const seat = makeBox(f.w, 0.36, f.d, bodyMat);
+      seat.position.y = 0.28;
+      const back = makeBox(f.w, 0.48, 0.22, bodyMat);
+      back.position.set(0, 0.62, -f.d * 0.5 + 0.11);
+      const armL = makeBox(0.2, 0.42, f.d - 0.04, bodyMat);
+      armL.position.set(-f.w * 0.5 + 0.1, 0.48, 0);
+      const armR = armL.clone();
+      armR.position.x = f.w * 0.5 - 0.1;
+      g.add(seat, back, armL, armR);
+      for (const lx of [-f.w * 0.42, f.w * 0.42]) {
+        for (const lz of [-f.d * 0.38, f.d * 0.38]) {
+          const leg = makeBox(0.1, 0.12, 0.1, legMat);
+          leg.position.set(lx, 0.06, lz);
+          g.add(leg);
+        }
+      }
+    } else if (f.kind === 'bookshelf') {
+      const frameL = makeBox(0.1, f.h, f.d, bodyMat); frameL.position.set(-f.w * 0.5 + 0.05, f.h * 0.5, 0);
+      const frameR = frameL.clone(); frameR.position.x = f.w * 0.5 - 0.05;
+      const back = makeBox(f.w, f.h, 0.06, bodyMat); back.position.set(0, f.h * 0.5, -f.d * 0.5 + 0.03);
+      g.add(frameL, frameR, back);
+      const bookColors = [0x7a2a2a, 0x2a4a6e, 0x3b5e3d, 0x7d6230, 0x4c375c];
+      for (let s = 0; s < 4; s++) {
+        const sy = 0.25 + s * 0.46;
+        const shelf = makeBox(f.w - 0.08, 0.06, f.d - 0.04, bodyMat);
+        shelf.position.set(0, sy, 0);
+        g.add(shelf);
+        if (s < 3) {
+          for (let b = 0; b < 5; b++) {
+            const book = makeBox(0.12, 0.26 + (b % 2) * 0.06, f.d * 0.58, new THREE.MeshStandardMaterial({ color: bookColors[(b + s) % bookColors.length], roughness: 0.78 }));
+            book.position.set(-f.w * 0.32 + b * 0.16, sy + 0.16, 0.04);
+            g.add(book);
+          }
+        }
+      }
+    } else if (f.kind === 'dresser') {
+      const body = makeBox(f.w, f.h - 0.1, f.d, bodyMat);
+      body.position.y = 0.1 + (f.h - 0.1) * 0.5;
+      g.add(body);
+      for (let d = 0; d < 3; d++) {
+        const dy = 0.28 + d * 0.28;
+        const drawer = makeBox(f.w * 0.86, 0.2, 0.04, legMat);
+        drawer.position.set(0, dy, f.d * 0.5 + 0.01);
+        const pullL = makeBox(0.08, 0.03, 0.05, brassMat, false, false);
+        pullL.position.set(-f.w * 0.18, dy, f.d * 0.5 + 0.04);
+        const pullR = pullL.clone();
+        pullR.position.x = f.w * 0.18;
+        g.add(drawer, pullL, pullR);
+      }
+    } else if (f.kind === 'cabinet') {
+      const body = makeBox(f.w, f.h, f.d, bodyMat);
+      body.position.y = f.h * 0.5;
+      const seam = makeBox(0.03, f.h * 0.88, 0.04, legMat, false, false);
+      seam.position.set(0, f.h * 0.5, f.d * 0.5 + 0.01);
+      const hL = makeBox(0.04, 0.18, 0.06, brassMat, false, false);
+      hL.position.set(-0.08, f.h * 0.52, f.d * 0.5 + 0.03);
+      const hR = hL.clone();
+      hR.position.x = 0.08;
+      g.add(body, seam, hL, hR);
+    } else {
+      // Multi-part wooden table / console with top slab, apron, and 4 legs
+      const top = makeBox(f.w, 0.09, f.d, bodyMat);
+      top.position.y = f.h - 0.045;
+      const apron = makeBox(f.w - 0.18, 0.08, f.d - 0.18, legMat);
+      apron.position.y = f.h - 0.12;
+      g.add(top, apron);
+      for (const lx of [-f.w * 0.42, f.w * 0.42]) {
+        for (const lz of [-f.d * 0.4, f.d * 0.4]) {
+          const leg = makeBox(0.09, f.h - 0.09, 0.09, legMat);
+          leg.position.set(lx, (f.h - 0.09) * 0.5, lz);
+          g.add(leg);
+        }
+      }
+    }
+
+    scene.add(g);
+    handles.push({ id: f.id, group: g, bodyMat, baseColor: f.color });
+  }
+
+  return handles;
+}
+
 export function buildHouseAndYard(scene, textures) {
+  // Damp reflective exterior ground plane
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(76, 76),
-    new THREE.MeshStandardMaterial({ map: textures.grass, roughness: 0.92 })
+    new THREE.PlaneGeometry(78, 78),
+    new THREE.MeshStandardMaterial({
+      map: textures.grass,
+      bumpMap: textures.grassBump,
+      bumpScale: 0.08,
+      roughness: 0.52, // wet rain sheen
+      metalness: 0.12,
+    })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.02;
   ground.receiveShadow = true;
   scene.add(ground);
 
+  // Room floors with PBR bump maps & subtle sheen
   for (let i = 0; i < ROOMS.length; i++) {
     const r = ROOMS[i];
     const w = r.maxX - r.minX;
@@ -614,8 +577,10 @@ export function buildHouseAndYard(scene, textures) {
       new THREE.PlaneGeometry(w, d),
       new THREE.MeshStandardMaterial({
         map: useTile ? textures.floorTile : textures.floorWood,
+        bumpMap: useTile ? textures.floorTileBump : textures.floorWoodBump,
+        bumpScale: 0.035,
         color: r.floorColor,
-        roughness: 0.78,
+        roughness: useTile ? 0.55 : 0.62,
       })
     );
     floor.rotation.x = -Math.PI / 2;
@@ -624,34 +589,77 @@ export function buildHouseAndYard(scene, textures) {
     scene.add(floor);
   }
 
-  const ceilMat = new THREE.MeshStandardMaterial({ map: textures.ceiling, roughness: 0.95 });
+  // Woven area rugs for grounded realism
+  const rugMat = new THREE.MeshStandardMaterial({ map: textures.rug, roughness: 0.96 });
+  const livingRug = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 2.8), rugMat);
+  livingRug.rotation.x = -Math.PI / 2;
+  livingRug.position.set(-5.0, 0.025, 2.85);
+  livingRug.receiveShadow = true;
+  scene.add(livingRug);
+
+  const hallRunner = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 8.6), rugMat);
+  hallRunner.rotation.x = -Math.PI / 2;
+  hallRunner.position.set(0.0, 0.025, 0.1);
+  hallRunner.receiveShadow = true;
+  scene.add(hallRunner);
+
+  // Ceiling + exposed wooden beams
+  const ceilMat = new THREE.MeshStandardMaterial({ map: textures.ceiling, roughness: 0.92 });
   const ceil = makeBox(HOUSE_MAX_X - HOUSE_MIN_X + 0.8, 0.26, HOUSE_MAX_Z - HOUSE_MIN_Z + 0.8, ceilMat, true, true);
   ceil.position.set(0, WALL_HEIGHT + 0.13, 0);
   scene.add(ceil);
 
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x1d1e24, roughness: 0.88 });
+  const beamMat = new THREE.MeshStandardMaterial({ color: 0x241913, roughness: 0.85 });
+  for (let bz = -4.2; bz <= 4.4; bz += 2.8) {
+    const beam = makeBox(HOUSE_MAX_X - HOUSE_MIN_X, 0.18, 0.22, beamMat, false, true);
+    beam.position.set(0, WALL_HEIGHT - 0.09, bz);
+    scene.add(beam);
+  }
+
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x1b1c22, roughness: 0.72 });
   const roofMid = makeBox(HOUSE_MAX_X - HOUSE_MIN_X + 1.4, 1.3, HOUSE_MAX_Z - HOUSE_MIN_Z - 1.2, roofMat, false, false);
   roofMid.position.set(0, WALL_HEIGHT + 0.9, 0);
   scene.add(roofMid);
 
-  const porchMat = new THREE.MeshStandardMaterial({ map: textures.floorWood, color: 0x4b3526, roughness: 0.85 });
+  // Porch deck + awning + railings
+  const porchMat = new THREE.MeshStandardMaterial({
+    map: textures.floorWood,
+    bumpMap: textures.floorWoodBump,
+    bumpScale: 0.04,
+    color: 0x453124,
+    roughness: 0.45, // damp porch wood
+  });
   const porch = makeBox(9.0, 0.22, 3.2, porchMat, false, true);
   porch.position.set(0, -0.05, 7.6);
   scene.add(porch);
 
-  const pillarMat = new THREE.MeshStandardMaterial({ color: 0xd8d5ce, roughness: 0.7 });
+  const pillarMat = new THREE.MeshStandardMaterial({ color: 0xd4d0c8, roughness: 0.65 });
   for (const px of [-4.2, -1.6, 1.6, 4.2]) {
     const p = makeBox(0.24, 3.1, 0.24, pillarMat);
     p.position.set(px, 1.55, 8.95);
     scene.add(p);
   }
+  const railL = makeBox(2.5, 0.1, 0.1, pillarMat); railL.position.set(-2.9, 0.95, 8.95);
+  const railR = makeBox(2.5, 0.1, 0.1, pillarMat); railR.position.set(2.9, 0.95, 8.95);
+  scene.add(railL, railR);
   const awning = makeBox(9.2, 0.25, 3.4, roofMat, true, true);
   awning.position.set(0, 3.15, 7.65);
   scene.add(awning);
 
-  const wallExtMat = new THREE.MeshStandardMaterial({ map: textures.wallExterior, roughness: 0.86 });
-  const wallIntMat = new THREE.MeshStandardMaterial({ map: textures.wallInterior, roughness: 0.85 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x262120, roughness: 0.8 });
+  // Walls with PBR bump maps + baseboards
+  const wallExtMat = new THREE.MeshStandardMaterial({
+    map: textures.wallExterior,
+    bumpMap: textures.wallExteriorBump,
+    bumpScale: 0.045,
+    roughness: 0.72,
+  });
+  const wallIntMat = new THREE.MeshStandardMaterial({
+    map: textures.wallInterior,
+    bumpMap: textures.wallInteriorBump,
+    bumpScale: 0.03,
+    roughness: 0.86,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x241c17, roughness: 0.68 });
 
   for (let i = 0; i < WALL_SEGMENTS.length; i++) {
     const w = WALL_SEGMENTS[i];
@@ -662,6 +670,12 @@ export function buildHouseAndYard(scene, textures) {
     const mesh = makeBox(sx, w.h, sz, mat, true, true);
     mesh.position.set((w.minX + w.maxX) * 0.5, w.h * 0.5, (w.minZ + w.maxZ) * 0.5);
     scene.add(mesh);
+
+    if (w.kind === 'int' || w.kind === 'ext') {
+      const baseTrim = makeBox(sx + 0.04, 0.16, sz + 0.04, trimMat, false, true);
+      baseTrim.position.set((w.minX + w.maxX) * 0.5, 0.08, (w.minZ + w.maxZ) * 0.5);
+      scene.add(baseTrim);
+    }
 
     if (w.kind === 'sill') {
       const top = makeBox(sx, 0.7, sz, wallExtMat, true, true);
@@ -676,24 +690,41 @@ export function buildHouseAndYard(scene, textures) {
     scene.add(lintel);
   }
 
-  for (let i = 0; i < FURNITURE.length; i++) {
-    const f = FURNITURE[i];
-    const mat = new THREE.MeshStandardMaterial({ color: f.color, roughness: 0.74 });
+  // Subtle framed wall art in Hallway & Living Room
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x2a1f16, roughness: 0.65 });
+  const canvasMat = new THREE.MeshStandardMaterial({ color: 0x2f3b4a, roughness: 0.9 });
+  const art1 = makeBox(0.06, 0.78, 1.05, frameMat, false, true);
+  art1.position.set(-1.84, 1.85, -0.1);
+  const art1Inner = makeBox(0.07, 0.64, 0.9, canvasMat, false, false);
+  art1Inner.position.set(-1.84, 1.85, -0.1);
+  scene.add(art1, art1Inner);
+
+  // Static built-in fixtures
+  for (let i = 0; i < STATIC_FURNITURE.length; i++) {
+    const f = STATIC_FURNITURE[i];
+    const mat = new THREE.MeshStandardMaterial({
+      color: f.color,
+      roughness: f.id === 'fridge' ? 0.28 : 0.72,
+      metalness: f.id === 'fridge' ? 0.45 : 0.08,
+    });
     const mesh = makeBox(f.w, f.h, f.d, mat, true, true);
     mesh.position.set(f.x, f.h * 0.5, f.z);
     scene.add(mesh);
 
     if (f.id === 'bed') {
-      const pillow = makeBox(1.8, 0.22, 0.55, new THREE.MeshStandardMaterial({ color: 0xe6e4de }));
+      const pillow = makeBox(1.8, 0.22, 0.55, new THREE.MeshStandardMaterial({ color: 0xe6e4de, roughness: 0.9 }));
       pillow.position.set(f.x, f.h + 0.11, f.z + 0.62);
-      scene.add(pillow);
+      const headboard = makeBox(f.w, 0.75, 0.14, new THREE.MeshStandardMaterial({ color: 0x3b2619, roughness: 0.7 }));
+      headboard.position.set(f.x, f.h + 0.35, f.z + f.d * 0.5 - 0.07);
+      scene.add(pillow, headboard);
     } else if (f.id === 'clock') {
-      const face = makeBox(0.42, 0.42, 0.06, new THREE.MeshStandardMaterial({ color: 0xe8ddc2, emissive: 0x221b10 }));
+      const face = makeBox(0.42, 0.42, 0.06, new THREE.MeshStandardMaterial({ color: 0xe8ddc2, emissive: 0x2a2012 }));
       face.position.set(f.x, 1.92, f.z + 0.23);
       scene.add(face);
     }
   }
 
+  // Yard fence & trees
   const fenceMat = new THREE.MeshStandardMaterial({ color: 0x231e1b, roughness: 0.9 });
   for (let x = -22; x <= 22; x += 2.2) {
     for (const fz of [-20, 21]) {
@@ -711,7 +742,7 @@ export function buildHouseAndYard(scene, textures) {
   }
 
   const barkMat = new THREE.MeshStandardMaterial({ map: textures.bark, roughness: 0.95 });
-  const leafMat = new THREE.MeshStandardMaterial({ color: 0x16241b, roughness: 0.92 });
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0x152219, roughness: 0.92 });
   for (let i = 0; i < TREE_POSITIONS.length; i++) {
     const [tx, tz, sc] = TREE_POSITIONS[i];
     const g = new THREE.Group();
@@ -729,12 +760,13 @@ export function buildHouseAndYard(scene, textures) {
 }
 
 export function buildEntryPointMeshes(scene, entryPoints, textures) {
-  const doorMat = new THREE.MeshStandardMaterial({ map: textures.woodDoor, roughness: 0.72 });
+  const doorMat = new THREE.MeshStandardMaterial({ map: textures.woodDoor, bumpMap: textures.woodDoorBump, bumpScale: 0.04, roughness: 0.68 });
   const boardMat = new THREE.MeshStandardMaterial({ map: textures.woodBoard, roughness: 0.85 });
-  const metalMat = new THREE.MeshStandardMaterial({ color: 0x5c6470, metalness: 0.65, roughness: 0.35 });
-  const shutterMat = new THREE.MeshStandardMaterial({ color: 0x2a2d34, roughness: 0.8 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x8cb8d8, transparent: true, opacity: 0.32, roughness: 0.15 });
-  const crackMat = new THREE.MeshBasicMaterial({ map: textures.crackedGlass, transparent: true, opacity: 0.9, side: THREE.DoubleSide });
+  const metalMat = new THREE.MeshStandardMaterial({ color: 0x5c6470, metalness: 0.72, roughness: 0.32 });
+  const shutterMat = new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.8 });
+  const mullionMat = new THREE.MeshStandardMaterial({ color: 0x1e1814, roughness: 0.75 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x8cb8d8, transparent: true, opacity: 0.28, roughness: 0.08, metalness: 0.2 });
+  const crackMat = new THREE.MeshBasicMaterial({ map: textures.crackedGlass, transparent: true, opacity: 0.92, side: THREE.DoubleSide });
 
   const handles = [];
   for (let i = 0; i < entryPoints.length; i++) {
@@ -775,16 +807,16 @@ export function buildEntryPointMeshes(scene, entryPoints, textures) {
     } else if (e.kind === ENTRY_WINDOW) {
       const glass = makeBox(1.76, 1.66, 0.06, glassMat, false, false);
       glass.position.y = 1.84;
-      group.add(glass);
+      const mV = makeBox(0.06, 1.68, 0.09, mullionMat, false, false); mV.position.set(0, 1.84, 0);
+      const mH = makeBox(1.78, 0.06, 0.09, mullionMat, false, false); mH.position.set(0, 1.84, 0);
+      group.add(glass, mV, mH);
       crackMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.6), crackMat);
       crackMesh.position.set(0, 1.84, -0.05);
       crackMesh.rotation.y = Math.PI;
       crackMesh.visible = false;
       group.add(crackMesh);
-      shutterL = makeBox(0.9, 1.72, 0.1, shutterMat);
-      shutterL.position.set(-1.32, 1.84, -0.11);
-      shutterR = makeBox(0.9, 1.72, 0.1, shutterMat);
-      shutterR.position.set(1.32, 1.84, -0.11);
+      shutterL = makeBox(0.9, 1.72, 0.1, shutterMat); shutterL.position.set(-1.32, 1.84, -0.11);
+      shutterR = makeBox(0.9, 1.72, 0.1, shutterMat); shutterR.position.set(1.32, 1.84, -0.11);
       group.add(shutterL, shutterR);
       for (let b = 0; b < 2; b++) {
         const board = makeBox(1.94, 0.22, 0.09, boardMat);
@@ -798,14 +830,10 @@ export function buildEntryPointMeshes(scene, entryPoints, textures) {
       statusLed.position.set(-0.85, 2.55, -0.14);
       group.add(statusLed);
     } else if (e.kind === ENTRY_HATCH) {
-      const frame = makeBox(1.8, 0.14, 1.5, metalMat);
-      frame.position.y = 0.07;
-      const lid = makeBox(1.62, 0.12, 1.32, doorMat);
-      lid.position.y = 0.16;
+      const frame = makeBox(1.8, 0.14, 1.5, metalMat); frame.position.y = 0.07;
+      const lid = makeBox(1.62, 0.12, 1.32, doorMat); lid.position.y = 0.16;
       group.add(frame, lid);
-      lockMesh = makeBox(0.32, 0.16, 0.28, metalMat);
-      lockMesh.position.set(0, 0.24, 0.52);
-      group.add(lockMesh);
+      lockMesh = makeBox(0.32, 0.16, 0.28, metalMat); lockMesh.position.set(0, 0.24, 0.52); group.add(lockMesh);
       for (let b = 0; b < 2; b++) {
         const board = makeBox(1.88, 0.12, 0.22, boardMat);
         board.position.set(0, 0.28 + b * 0.02, -0.25 + b * 0.5);
@@ -818,15 +846,11 @@ export function buildEntryPointMeshes(scene, entryPoints, textures) {
       statusLed.position.set(-0.78, 0.34, 0.55);
       group.add(statusLed);
     } else if (e.kind === ENTRY_BREAKER) {
-      const box = makeBox(0.86, 1.08, 0.24, metalMat);
-      box.position.y = 1.48;
-      group.add(box);
+      const box = makeBox(0.86, 1.08, 0.24, metalMat); box.position.y = 1.48; group.add(box);
       breakerLever = makeBox(0.16, 0.42, 0.14, new THREE.MeshStandardMaterial({ color: 0xe63946 }));
-      breakerLever.position.set(0, 1.48, 0.18);
-      group.add(breakerLever);
+      breakerLever.position.set(0, 1.48, 0.18); group.add(breakerLever);
       statusLed = makeBox(0.16, 0.16, 0.08, new THREE.MeshBasicMaterial({ color: 0x34c759 }), false, false);
-      statusLed.position.set(0, 1.88, 0.14);
-      group.add(statusLed);
+      statusLed.position.set(0, 1.88, 0.14); group.add(statusLed);
     }
 
     scene.add(group);

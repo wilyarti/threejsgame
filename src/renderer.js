@@ -1,6 +1,6 @@
 // Three.js scene setup & sync for "DON'T LET THEM IN".
-// Drives all 5 mimic rigs (including GPU vertex-shader animation for the Shadow Intruder STL)
-// purely from flat simulation state structs.
+// Realistic lighting (HemisphereLight, ACESFilmic, soft shadows, rain & dust motes),
+// live moveable furniture sync, and GPU vertex-shader animation for the Shadow Intruder STL.
 
 import * as THREE from 'three';
 import {
@@ -24,6 +24,7 @@ import { createTextureBundle } from './textures.js';
 import {
   buildHouseAndYard,
   buildEntryPointMeshes,
+  buildMoveableFurnitureMeshes,
   buildPlayerRig,
   buildEyelessRig,
   buildShadowRig,
@@ -33,30 +34,39 @@ import {
 } from './models.js';
 import { isEntrySecured } from './state.js';
 
-function createRainStreaks(scene, count = 420) {
+function createRainStreaks(scene, count = 460) {
   const positions = new Float32Array(count * 2 * 3);
   for (let i = 0; i < count; i++) {
     let x = (Math.random() - 0.5) * 38;
     let z = (Math.random() - 0.5) * 36;
-    if (x > -7.8 && x < 7.8 && z > -6.3 && z < 6.3) {
-      x += x < 0 ? -9 : 9;
-    }
+    if (x > -7.8 && x < 7.8 && z > -6.3 && z < 6.3) x += x < 0 ? -9 : 9;
     const y = Math.random() * 14;
     const len = 0.85 + Math.random() * 0.45;
     const idx = i * 6;
-    positions[idx] = x;
-    positions[idx + 1] = y;
-    positions[idx + 2] = z;
-    positions[idx + 3] = x - 0.14;
-    positions[idx + 4] = y - len;
-    positions[idx + 5] = z;
+    positions[idx] = x; positions[idx + 1] = y; positions[idx + 2] = z;
+    positions[idx + 3] = x - 0.14; positions[idx + 4] = y - len; positions[idx + 5] = z;
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  const mat = new THREE.LineBasicMaterial({ color: 0x9cbbe0, transparent: true, opacity: 0.42 });
+  const mat = new THREE.LineBasicMaterial({ color: 0xa4c2e6, transparent: true, opacity: 0.42 });
   const lines = new THREE.LineSegments(geo, mat);
   scene.add(lines);
   return { lines, count, positions };
+}
+
+function createInteriorDust(scene, count = 140) {
+  const positions = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = (Math.random() - 0.5) * 14;
+    positions[i * 3 + 1] = 0.5 + Math.random() * 2.7;
+    positions[i * 3 + 2] = (Math.random() - 0.5) * 11;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.PointsMaterial({ color: 0xffe8c2, size: 0.035, transparent: true, opacity: 0.35 });
+  const points = new THREE.Points(geo, mat);
+  scene.add(points);
+  return { points, count, positions };
 }
 
 function updateRain(rain, dt, intensity) {
@@ -74,7 +84,7 @@ function updateRain(rain, dt, intensity) {
     }
   }
   rain.lines.geometry.attributes.position.needsUpdate = true;
-  rain.lines.material.opacity = 0.25 + intensity * 0.35;
+  rain.lines.material.opacity = 0.22 + intensity * 0.38;
 }
 
 export function createRendererContext(canvas, state) {
@@ -84,23 +94,26 @@ export function createRendererContext(canvas, state) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 1.08;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x060912);
-  scene.fog = new THREE.FogExp2(0x060912, 0.052);
+  scene.fog = new THREE.FogExp2(0x060912, 0.05);
 
   const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 90);
   const textures = createTextureBundle();
 
   buildHouseAndYard(scene, textures);
   const entryHandles = buildEntryPointMeshes(scene, state.entryPoints, textures);
-  const rain = createRainStreaks(scene, 420);
+  const furnitureHandles = buildMoveableFurnitureMeshes(scene, state.furniture, textures);
+  const rain = createRainStreaks(scene, 460);
+  const dust = createInteriorDust(scene, 140);
 
-  const ambientLight = new THREE.AmbientLight(0x23314d, 0.52);
-  scene.add(ambientLight);
+  // Soft hemisphere fill for realistic night bounce lighting
+  const hemiLight = new THREE.HemisphereLight(0x4f6d9e, 0x261d17, 0.48);
+  scene.add(hemiLight);
 
-  const moonLight = new THREE.DirectionalLight(0x88aaff, 1.05);
+  const moonLight = new THREE.DirectionalLight(0x90b4ff, 1.2);
   moonLight.position.set(-14, 22, 16);
   moonLight.castShadow = true;
   moonLight.shadow.mapSize.set(1024, 1024);
@@ -122,8 +135,16 @@ export function createRendererContext(canvas, state) {
     const light = new THREE.PointLight(d.color, d.intensity, d.distance, 1.6);
     light.position.set(d.x, d.y, d.z);
     scene.add(light);
+
+    const shade = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.34, 0.16, 12, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0x2a2622, side: THREE.DoubleSide, roughness: 0.7 })
+    );
+    shade.position.set(d.x, d.y + 0.16, d.z);
+    scene.add(shade);
+
     const bulb = new THREE.Mesh(
-      new THREE.BoxGeometry(0.28, 0.14, 0.28),
+      new THREE.SphereGeometry(0.1, 10, 8),
       new THREE.MeshBasicMaterial({ color: d.color })
     );
     bulb.position.set(d.x, d.y + 0.12, d.z);
@@ -131,7 +152,7 @@ export function createRendererContext(canvas, state) {
     lamps.push({ light, bulb, baseIntensity: d.intensity, baseColor: d.color });
   }
 
-  const flashlight = new THREE.SpotLight(0xfff1d4, 26, 20, Math.PI / 5.8, 0.55, 1.25);
+  const flashlight = new THREE.SpotLight(0xfff1d4, 28, 22, Math.PI / 5.6, 0.6, 1.25);
   flashlight.castShadow = true;
   flashlight.shadow.mapSize.set(512, 512);
   scene.add(flashlight);
@@ -142,26 +163,20 @@ export function createRendererContext(canvas, state) {
 
   const monsterRigs = [
     buildEyelessRig(),
-    buildShadowRig(), // Uses uploaded assets/shadow_intruder.stl with GPU animation
+    buildShadowRig(), // Uploaded assets/shadow_intruder.stl with GPU vertex animation
     buildClownRig(textures),
     buildWendigoRig(),
     buildNeighborRig(),
   ];
-  for (let i = 0; i < monsterRigs.length; i++) {
-    scene.add(monsterRigs[i].root);
-  }
+  for (let i = 0; i < monsterRigs.length; i++) scene.add(monsterRigs[i].root);
 
-  // Hallway silhouette flash figure
   const silhouetteMat = new THREE.MeshBasicMaterial({ color: 0x050508 });
   const silhouette = new THREE.Group();
-  const sBody = new THREE.Mesh(new THREE.BoxGeometry(0.72, 2.55, 0.36), silhouetteMat);
-  sBody.position.y = 1.28;
-  const sHead = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.54, 0.42), silhouetteMat);
-  sHead.position.y = 2.82;
+  const sBody = new THREE.Mesh(new THREE.BoxGeometry(0.72, 2.55, 0.36), silhouetteMat); sBody.position.y = 1.28;
+  const sHead = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.54, 0.42), silhouetteMat); sHead.position.y = 2.82;
   const sEyeL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 0.06), new THREE.MeshBasicMaterial({ color: 0xffffff }));
   sEyeL.position.set(-0.12, 2.86, 0.22);
-  const sEyeR = sEyeL.clone();
-  sEyeR.position.x = 0.12;
+  const sEyeR = sEyeL.clone(); sEyeR.position.x = 0.12;
   silhouette.add(sBody, sHead, sEyeL, sEyeR);
   silhouette.visible = false;
   scene.add(silhouette);
@@ -177,13 +192,15 @@ export function createRendererContext(canvas, state) {
     renderer,
     scene,
     camera,
-    ambientLight,
+    hemiLight,
     moonLight,
     emergencyLight,
     lamps,
     flashlight,
     entryHandles,
+    furnitureHandles,
     rain,
+    dust,
     playerRig,
     monsterRigs,
     silhouette,
@@ -211,48 +228,22 @@ function updateShadowIntruderAnimation(rig, m, state, isScare) {
   const lightning = state.lightningFlash;
   const isStalking = m.aiState === MSTATE_STALKING || m.aiState === MSTATE_APPROACHING;
   const isPeeking = m.aiState === MSTATE_LURING || m.aiState === MSTATE_ATTACKING;
-
-  // Periodic jerky spasm spike (unpredictable twitch)
   const twitchPulse = Math.sin(t * 2.7) * Math.sin(t * 7.3) > 0.72 ? 1.0 : 0.0;
 
-  let breath = 0.025;
-  let sway = 0.06;
-  let hunch = 0.06;
-  let armWave = 0.07;
-  let twitch = twitchPulse * 0.55;
-  let scareVal = 0.0;
-  let yBob = Math.sin(t * 1.9) * 0.03;
-  let scalePop = 1.0;
+  let breath = 0.025, sway = 0.06, hunch = 0.06, armWave = 0.07;
+  let twitch = twitchPulse * 0.55, scareVal = 0.0;
+  let yBob = Math.sin(t * 1.9) * 0.03, scalePop = 1.0;
 
   if (isScare) {
-    // Jump Scare / Breach: violent lunge, rapid vibration, dramatic scale pop
-    breath = 0.06;
-    sway = 0.04;
-    hunch = 0.28;
-    armWave = 0.16;
-    twitch = 1.0;
-    scareVal = 1.0;
-    yBob = Math.sin(t * 28.0) * 0.05;
+    breath = 0.06; sway = 0.04; hunch = 0.28; armWave = 0.16;
+    twitch = 1.0; scareVal = 1.0; yBob = Math.sin(t * 28.0) * 0.05;
     scalePop = 1.07 + Math.sin(t * 24.0) * 0.035;
   } else if (lightning > 0.3) {
-    // Lightning Reveal: snaps eerily upright to stare straight at the player
-    hunch = 0.0;
-    sway = 0.015;
-    armWave = 0.03;
-    twitch = 0.35;
-    yBob = 0.0;
+    hunch = 0.0; sway = 0.015; armWave = 0.03; twitch = 0.35; yBob = 0.0;
   } else if (isPeeking) {
-    // Doorstep / Window Peek: leans in close toward the glass with twitching
-    hunch = 0.22;
-    sway = 0.085;
-    armWave = 0.11;
-    twitch = 0.4 + twitchPulse * 0.6;
+    hunch = 0.22; sway = 0.085; armWave = 0.11; twitch = 0.4 + twitchPulse * 0.6;
   } else if (isStalking) {
-    // Stalking / Approaching: gliding bob + predatory forward hunch
-    hunch = 0.15;
-    sway = 0.07;
-    armWave = 0.095;
-    yBob = Math.abs(Math.sin(m.walkPhase)) * 0.1;
+    hunch = 0.15; sway = 0.07; armWave = 0.095; yBob = Math.abs(Math.sin(m.walkPhase)) * 0.1;
   }
 
   u.uTime.value = t;
@@ -264,7 +255,6 @@ function updateShadowIntruderAnimation(rig, m, state, isScare) {
   u.uLightning.value = lightning;
   u.uScare.value = scareVal;
 
-  // Apply subtle whole-rig bob, predatory lean & scare pop
   rig.root.position.y += yBob;
   rig.root.scale.setScalar(scalePop);
   if (rig.eyeGroup) {
@@ -281,13 +271,15 @@ export function renderScene(ctx, state, dt) {
     renderer,
     scene,
     camera,
-    ambientLight,
+    hemiLight,
     moonLight,
     emergencyLight,
     lamps,
     flashlight,
     entryHandles,
+    furnitureHandles,
     rain,
+    dust,
     playerRig,
     monsterRigs,
     silhouette,
@@ -297,10 +289,14 @@ export function renderScene(ctx, state, dt) {
   const isDawn = state.phase === PHASE_WIN || state.phase === PHASE_NIGHT_CLEAR;
 
   rain.lines.visible = !isDawn;
-  if (!isDawn) updateRain(rain, dt, state.stormIntensity || 0.5);
+  if (!isDawn) updateRain(rain, dt, state.prepActive ? 0.2 : state.stormIntensity || 0.5);
+
+  // Subtle floating dust motes indoors
+  dust.points.rotation.y = state.simTime * 0.015;
+  dust.points.position.y = Math.sin(state.simTime * 0.4) * 0.08;
 
   const dawnFactor = Math.max(0, (state.nightProgress - 0.8) / 0.2);
-  const nightColor = new THREE.Color(0x060912);
+  const nightColor = new THREE.Color(state.prepActive ? 0x0b101d : 0x060912);
   const dawnColor = new THREE.Color(isDawn ? 0xffa86a : 0x2a3352);
   const skyColor = nightColor.clone().lerp(dawnColor, isDawn ? 1.0 : dawnFactor);
 
@@ -309,10 +305,10 @@ export function renderScene(ctx, state, dt) {
   }
   scene.background = skyColor;
   scene.fog.color.copy(skyColor);
-  scene.fog.density = isDawn ? 0.018 : 0.052 - dawnFactor * 0.022;
+  scene.fog.density = isDawn ? 0.018 : (state.prepActive ? 0.038 : 0.05) - dawnFactor * 0.02;
 
-  moonLight.intensity = 1.05 + state.lightningFlash * 5.2 + dawnFactor * 1.4;
-  ambientLight.intensity = state.powerOn ? 0.5 + dawnFactor * 0.45 : 0.22 + dawnFactor * 0.35;
+  moonLight.intensity = 1.2 + state.lightningFlash * 5.2 + dawnFactor * 1.4;
+  hemiLight.intensity = state.powerOn ? 0.48 + dawnFactor * 0.42 : 0.24 + dawnFactor * 0.35;
   emergencyLight.intensity = state.powerOn ? 0 : 4.2 + Math.sin(state.simTime * 7.5) * 2.2;
 
   for (let i = 0; i < lamps.length; i++) {
@@ -322,10 +318,10 @@ export function renderScene(ctx, state, dt) {
     l.bulb.material.color.setHex(l.baseColor).multiplyScalar(Math.max(0.18, localFlicker));
   }
 
+  // Sync entry points
   for (let i = 0; i < state.entryPoints.length; i++) {
     const e = state.entryPoints[i];
     const h = entryHandles[i];
-
     if (e.rattleTimer > 0) {
       const jitter = Math.sin(state.simTime * 58) * 0.06;
       h.group.position.x = h.baseX + jitter * (e.nz !== 0 ? 1 : 0);
@@ -334,18 +330,13 @@ export function renderScene(ctx, state, dt) {
       h.group.position.x = h.baseX;
       h.group.position.z = h.baseZ;
     }
-
-    for (let b = 0; b < h.boards.length; b++) {
-      h.boards[b].visible = b < e.boards;
-    }
+    for (let b = 0; b < h.boards.length; b++) h.boards[b].visible = b < e.boards;
     if (h.lockMesh) h.lockMesh.material.color.setHex(e.locked ? 0x34c759 : 0x7a7f88);
-
     if (e.kind === ENTRY_WINDOW && h.shutterL && h.shutterR) {
       const targetX = e.shuttersClosed ? 0.44 : 1.32;
       h.shutterL.position.x += (-targetX - h.shutterL.position.x) * Math.min(1, dt * 8);
       h.shutterR.position.x += (targetX - h.shutterR.position.x) * Math.min(1, dt * 8);
     }
-
     if (h.crackMesh) h.crackMesh.visible = e.cracked;
     if (h.breakerLever) h.breakerLever.rotation.x = e.powerOn ? -0.45 : 0.45;
     if (h.statusLed) {
@@ -354,8 +345,31 @@ export function renderScene(ctx, state, dt) {
       } else {
         const secured = isEntrySecured(e);
         const luring = e.mimicPleaActive || e.monsterPressure > 0.25;
-        h.statusLed.material.color.setHex(luring ? 0xff9f0a : secured ? 0x34c759 : 0xff3b30);
+        h.statusLed.material.color.setHex(luring ? 0xff9f0a : e.furnitureBarricaded ? 0x38bdf8 : secured ? 0x34c759 : 0xff3b30);
       }
+    }
+  }
+
+  // Sync live moveable furniture blocks (position, grab highlight, barricade shake)
+  for (let i = 0; i < state.furniture.length; i++) {
+    const f = state.furniture[i];
+    const h = furnitureHandles[i];
+    const jx = f.shakeTimer > 0 ? Math.sin(state.simTime * 55 + i) * 0.05 : 0;
+    const jz = f.shakeTimer > 0 ? Math.cos(state.simTime * 48 + i) * 0.05 : 0;
+    h.group.position.set(f.x + jx, 0, f.z + jz);
+
+    if (f.grabbedBy >= 0) {
+      h.bodyMat.emissive.setHex(0x5c4212);
+      h.bodyMat.emissiveIntensity = 0.6;
+    } else if (f.barricadingEntryId >= 0) {
+      h.bodyMat.emissive.setHex(0x0c3c5c);
+      h.bodyMat.emissiveIntensity = 0.45;
+    } else if (player.lookingAtFurnitureId === f.id) {
+      h.bodyMat.emissive.setHex(0x2a241b);
+      h.bodyMat.emissiveIntensity = 0.45;
+    } else {
+      h.bodyMat.emissive.setHex(0x000000);
+      h.bodyMat.emissiveIntensity = 0.0;
     }
   }
 
@@ -375,7 +389,7 @@ export function renderScene(ctx, state, dt) {
       state.breachMonsterKind === m.kind;
 
     const showForHallway = rig.isShadowSTL && isHallwayScare;
-    rig.root.visible = isBreachTarget || showForHallway || (m.active && !m.flickerHidden);
+    rig.root.visible = isBreachTarget || showForHallway || (!state.prepActive && m.active && !m.flickerHidden);
     if (!rig.root.visible) continue;
 
     if (showForHallway) {
@@ -399,7 +413,6 @@ export function renderScene(ctx, state, dt) {
     }
   }
 
-  // Only show blocky fallback silhouette if Shadow STL hasn't loaded yet
   const shadowRig = monsterRigs[1];
   if (isHallwayScare && (!shadowRig || !shadowRig.stlLoaded)) {
     silhouette.visible = true;
@@ -470,7 +483,7 @@ export function renderScene(ctx, state, dt) {
 
     flashlight.position.copy(camera.position);
     flashlight.target.position.copy(camera.position).addScaledVector(lookDir, 6);
-    flashlight.intensity = player.flashlightOn ? 26 * (0.45 + 0.55 * (player.battery / 100)) : 0;
+    flashlight.intensity = player.flashlightOn ? 28 * (0.45 + 0.55 * (player.battery / 100)) : 0;
   }
 
   renderer.render(scene, camera);

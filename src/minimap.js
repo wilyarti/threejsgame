@@ -1,0 +1,221 @@
+// Diegetic architectural 2D floor plan minimap driven strictly by houseLayout.js and flat state.
+// Shows rooms, walls, entry points (live security colors + pulsing knock/plea rings),
+// moveable furniture blocks, player marker + flashlight cone, and acoustic noise pings.
+// Does NOT wallhack yard monsters unless revealed by Q peek or a lightning flash!
+
+import {
+  ROOMS,
+  WALL_SEGMENTS,
+  STATIC_FURNITURE,
+  HOUSE_MIN_X,
+  HOUSE_MAX_X,
+  HOUSE_MIN_Z,
+  HOUSE_MAX_Z,
+} from './houseLayout.js';
+import { ENTRY_BREAKER } from './constants.js';
+import { isEntrySecured } from './state.js';
+
+export function renderFloorPlanMinimap(canvas, state) {
+  if (!canvas || !state.minimapVisible) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  // Blueprint dark translucent background
+  ctx.fillStyle = 'rgba(8, 12, 20, 0.86)';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle architectural grid
+  ctx.strokeStyle = 'rgba(130, 175, 220, 0.08)';
+  ctx.lineWidth = 1;
+  for (let gx = 0; gx < w; gx += 18) {
+    ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
+  }
+  for (let gy = 0; gy < h; gy += 18) {
+    ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
+  }
+
+  // World -> canvas mapping (include front porch z: 6..9.2)
+  const pad = 14;
+  const worldMinX = HOUSE_MIN_X - 0.8;
+  const worldMaxX = HOUSE_MAX_X + 0.8;
+  const worldMinZ = HOUSE_MIN_Z - 0.8;
+  const worldMaxZ = HOUSE_MAX_Z + 3.4;
+  const spanX = worldMaxX - worldMinX;
+  const spanZ = worldMaxZ - worldMinZ;
+  const scale = Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanZ);
+  const offsetX = (w - spanX * scale) * 0.5;
+  const offsetY = (h - spanZ * scale) * 0.5;
+
+  const mx = (wx) => offsetX + (wx - worldMinX) * scale;
+  const my = (wz) => offsetY + (wz - worldMinZ) * scale;
+
+  // Front porch deck
+  ctx.fillStyle = 'rgba(88, 72, 56, 0.35)';
+  ctx.strokeStyle = 'rgba(160, 195, 230, 0.35)';
+  ctx.lineWidth = 1;
+  const px0 = mx(-4.5);
+  const py0 = my(6.0);
+  const pw = (4.5 - -4.5) * scale;
+  const ph = 3.0 * scale;
+  ctx.fillRect(px0, py0, pw, ph);
+  ctx.strokeRect(px0, py0, pw, ph);
+  ctx.fillStyle = 'rgba(180, 210, 240, 0.45)';
+  ctx.font = 'bold 8px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('PORCH', mx(0), my(7.85));
+
+  // Rooms & subtle labels
+  for (let i = 0; i < ROOMS.length; i++) {
+    const r = ROOMS[i];
+    const x0 = mx(r.minX);
+    const y0 = my(r.minZ);
+    const rw = (r.maxX - r.minX) * scale;
+    const rh = (r.maxZ - r.minZ) * scale;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(30, 44, 64, 0.52)' : 'rgba(24, 36, 54, 0.52)';
+    ctx.fillRect(x0, y0, rw, rh);
+
+    ctx.fillStyle = 'rgba(175, 205, 235, 0.42)';
+    ctx.font = 'bold 8px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(r.short, mx((r.minX + r.maxX) * 0.5), my((r.minZ + r.maxZ) * 0.5));
+  }
+
+  // Static fixtures
+  ctx.fillStyle = 'rgba(110, 125, 145, 0.45)';
+  for (let i = 0; i < STATIC_FURNITURE.length; i++) {
+    const f = STATIC_FURNITURE[i];
+    ctx.fillRect(mx(f.x - f.w * 0.5), my(f.z - f.d * 0.5), f.w * scale, f.d * scale);
+  }
+
+  // Live moveable furniture blocks
+  for (let i = 0; i < state.furniture.length; i++) {
+    const f = state.furniture[i];
+    const fx = mx(f.x - f.w * 0.5);
+    const fy = my(f.z - f.d * 0.5);
+    const fw = Math.max(4, f.w * scale);
+    const fd = Math.max(4, f.d * scale);
+    if (f.grabbedBy >= 0) {
+      ctx.fillStyle = '#ffd166';
+      ctx.strokeStyle = '#ffffff';
+    } else if (f.barricadingEntryId >= 0) {
+      ctx.fillStyle = '#38bdf8';
+      ctx.strokeStyle = '#bae6fd';
+    } else {
+      ctx.fillStyle = '#b08968';
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    }
+    ctx.lineWidth = 1;
+    ctx.fillRect(fx, fy, fw, fd);
+    ctx.strokeRect(fx, fy, fw, fd);
+  }
+
+  // Walls
+  ctx.fillStyle = '#cddcf0';
+  for (let i = 0; i < WALL_SEGMENTS.length; i++) {
+    const wall = WALL_SEGMENTS[i];
+    if (wall.kind === 'doorBlock' || wall.kind === 'sill') continue;
+    ctx.fillRect(
+      mx(wall.minX),
+      my(wall.minZ),
+      Math.max(1.5, (wall.maxX - wall.minX) * scale),
+      Math.max(1.5, (wall.maxZ - wall.minZ) * scale)
+    );
+  }
+
+  // Acoustic noise ripple pings (knocks, doorbells, forced attacks)
+  for (let i = 0; i < state.noisePings.length; i++) {
+    const p = state.noisePings[i];
+    const t = p.age / p.maxAge;
+    const radius = 6 + t * 24;
+    ctx.strokeStyle = p.kind === 'attack'
+      ? `rgba(255, 70, 70, ${(1 - t).toFixed(2)})`
+      : `rgba(255, 190, 80, ${(1 - t).toFixed(2)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(mx(p.x), my(p.z), radius, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Entry points color-coded by live security state
+  const pulse = 0.5 + 0.5 * Math.sin(state.simTime * 8);
+  for (let i = 0; i < state.entryPoints.length; i++) {
+    const e = state.entryPoints[i];
+    const ex = mx(e.x);
+    const ey = my(e.z);
+
+    let color = '#ff4d4d'; // unlocked
+    if (e.breached) {
+      color = '#7f1d1d';
+    } else if (e.kind === ENTRY_BREAKER) {
+      color = e.powerOn ? '#34c759' : '#ff3b30';
+    } else if (e.furnitureBarricaded) {
+      color = '#38bdf8';
+    } else if (e.boards > 0) {
+      color = '#fbbf24';
+    } else if (isEntrySecured(e) || e.locked || e.shuttersClosed) {
+      color = '#34c759';
+    }
+
+    if (e.mimicPleaActive || e.monsterPressure > 0.25) {
+      ctx.strokeStyle = `rgba(255, 150, 40, ${(0.45 + 0.55 * pulse).toFixed(2)})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 7 + pulse * 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(ex, ey, e.kind === ENTRY_BREAKER ? 4.2 : 4.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#090d14';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Only draw monster blip if explicitly revealed by Q peek or lightning flash!
+    if (e.mimicRevealTimer > 0 && e.peepMonsterVisible >= 0) {
+      ctx.fillStyle = '#ff3b30';
+      ctx.beginPath();
+      ctx.arc(mx(e.outsideX), my(e.outsideZ), 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Player directional view/flashlight cone + marker
+  const player = state.players[state.localPlayerId];
+  const plX = mx(player.x);
+  const plY = my(player.z);
+  const fx = -Math.sin(player.yaw);
+  const fz = -Math.cos(player.yaw);
+  const angle = Math.atan2(fz, fx);
+
+  ctx.fillStyle = player.flashlightOn
+    ? 'rgba(255, 240, 175, 0.24)'
+    : 'rgba(180, 210, 255, 0.14)';
+  ctx.beginPath();
+  ctx.moveTo(plX, plY);
+  ctx.arc(plX, plY, player.flashlightOn ? 38 : 20, angle - 0.42, angle + 0.42);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath();
+  ctx.arc(plX, plY, 4.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#0ea5e9';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Subtle corner frame & legend strip
+  ctx.strokeStyle = 'rgba(160, 200, 245, 0.32)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(0.75, 0.75, w - 1.5, h - 1.5);
+  ctx.fillStyle = 'rgba(200, 220, 245, 0.65)';
+  ctx.font = '600 9px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('FLOOR PLAN [TAB]', 8, 13);
+}

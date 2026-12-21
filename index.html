@@ -22,19 +22,22 @@
     <!-- Title Overlay -->
     <div id="title-overlay" class="overlay">
       <div class="card">
-        <div class="eyebrow">3:14 AM • HEAVY STORM • NIGHTS 1–5</div>
+        <div class="eyebrow">3:00 AM PREP • 3:14 AM STORM • NIGHTS 1–5</div>
         <h1>DON'T LET THEM IN</h1>
         <p class="subtitle">
-          <em>Don't Open the Door.</em> Five mimic entities lurk outside in the fog and rain, knocking politely with fake pleas. Peek to spot the tells, lock down every entry point, and survive until 6:00 AM.
+          <em>Don't Open the Door.</em> Use the quiet window before 3:14 AM to scout the floor plan, drag furniture in front of weak entries, and lock down every door and window before the mimics start knocking.
         </p>
         <div class="controls-grid">
           <div><kbd>WASD</kbd> Move</div>
           <div><kbd>Mouse</kbd> Look (or drag)</div>
           <div><kbd>Shift</kbd> Sprint</div>
           <div><kbd>E</kbd> / Click Hold: Lock &amp; Board</div>
+          <div><kbd>G</kbd> Grab / Move Furniture</div>
           <div><kbd>Q</kbd> Peek for Mimic Tells</div>
           <div><kbd>O</kbd> Open Door (Risky!)</div>
           <div><kbd>F</kbd> Flashlight</div>
+          <div><kbd>Tab</kbd> Toggle Floor Plan</div>
+          <div><kbd>Space</kbd> Skip Prep Phase</div>
           <div><kbd>V</kbd> Camera View</div>
         </div>
         <button id="btn-start" class="btn-primary">PLAY NIGHT 1</button>
@@ -45,7 +48,7 @@
     <div id="hud" class="hidden">
       <div class="hud-top-left">
         <div id="hud-night" class="night-tag">NIGHT 1 / 5</div>
-        <div id="hud-clock" class="clock">3:14 AM</div>
+        <div id="hud-clock" class="clock">3:00 AM</div>
         <div class="meta-row">
           <span id="hud-room">Hallway</span>
           <span class="dot">•</span>
@@ -58,7 +61,13 @@
         <div id="hud-power" class="badge badge-ok">POWER ON</div>
       </div>
 
+      <div id="prep-banner" class="prep-banner hidden">
+        <span id="prep-text">PREPARE THE HOUSE — Storm hits in 1:00</span>
+        <button id="btn-skip-prep" class="btn-skip-prep" type="button">Skip [Space]</button>
+      </div>
+
       <div class="hud-top-right">
+        <button id="btn-map" class="btn-chip" type="button">Map [Tab]</button>
         <button id="btn-cam" class="btn-chip" type="button">View [V]</button>
         <button id="btn-mute" class="btn-chip" type="button">Sound: ON [M]</button>
         <button id="btn-photo" class="btn-chip" type="button">Safe Flash: OFF</button>
@@ -72,6 +81,16 @@
         <div id="interact-plea" class="plea hidden"></div>
         <div id="interact-text"></div>
         <div class="interact-bar"><div id="interact-fill"></div></div>
+      </div>
+
+      <div id="minimap-panel" class="minimap-panel">
+        <canvas id="minimap-canvas" width="220" height="220"></canvas>
+        <div class="minimap-legend">
+          <span class="lg-item"><i class="dot-ok"></i>Secured</span>
+          <span class="lg-item"><i class="dot-furn"></i>Barricaded</span>
+          <span class="lg-item"><i class="dot-warn"></i>Knock</span>
+          <span class="lg-item"><i class="dot-open"></i>Open</span>
+        </div>
       </div>
 
       <div id="pointer-hint" class="pointer-hint hidden">

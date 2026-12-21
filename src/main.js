@@ -1,5 +1,5 @@
 // Main entry point for "DON'T LET THEM IN" (Don't Open the Door).
-// Fixed-timestep loop connecting flat state, input, simulation, Web Audio, Three.js, and HUD.
+// Fixed-timestep loop connecting flat state, input, simulation, Web Audio, Three.js, minimap, and HUD.
 
 import {
   FIXED_DT,
@@ -20,13 +20,19 @@ import {
   isEntrySecured,
   getActiveMimicCount,
 } from './state.js';
-import { stepSimulation, getInteractPrompt, startNextNight } from './simulation.js';
+import { stepSimulation, getInteractPrompt, startNextNight, skipPrepPhase } from './simulation.js';
 import { createRendererContext, renderScene } from './renderer.js';
+import { renderFloorPlanMinimap } from './minimap.js';
 import { createAudioEngine, unlockAudio, updateAudio } from './audio.js';
 import { bindInputListeners, clearInputFrameDeltas } from './input.js';
 import { createNetAdapter } from './netAdapter.js';
 
 const canvas = document.getElementById('game-canvas');
+const minimapCanvas = document.getElementById('minimap-canvas');
+const minimapPanel = document.getElementById('minimap-panel');
+const prepBanner = document.getElementById('prep-banner');
+const prepText = document.getElementById('prep-text');
+const btnSkipPrep = document.getElementById('btn-skip-prep');
 const titleOverlay = document.getElementById('title-overlay');
 const nightOverlay = document.getElementById('night-overlay');
 const nightClearTitle = document.getElementById('night-clear-title');
@@ -56,6 +62,7 @@ const interactFill = document.getElementById('interact-fill');
 const scareFlash = document.getElementById('scare-flash');
 const btnStart = document.getElementById('btn-start');
 const btnRestart = document.getElementById('btn-restart');
+const btnMap = document.getElementById('btn-map');
 const btnMute = document.getElementById('btn-mute');
 const btnPhoto = document.getElementById('btn-photo');
 const btnCam = document.getElementById('btn-cam');
@@ -82,8 +89,8 @@ function startGame(nightNumber = 1) {
   unlockAudio(audio);
   resetForNight(state, nightNumber);
   state.phase = PHASE_PLAYING;
-  state.statusMessage = `NIGHT ${nightNumber} — 3:14 AM. Don't open the door.`;
-  state.statusMessageTimer = 3.5;
+  state.statusMessage = `NIGHT ${nightNumber} — 3:00 AM. Prep the house before 3:14 AM.`;
+  state.statusMessageTimer = 3.8;
   titleOverlay.classList.add('hidden');
   nightOverlay.classList.add('hidden');
   endOverlay.classList.add('hidden');
@@ -99,6 +106,11 @@ function advanceNight() {
   endOverlay.classList.add('hidden');
   hud.classList.remove('hidden');
   lockPointerSafe();
+}
+
+function toggleMinimap() {
+  state.minimapVisible = !state.minimapVisible;
+  btnMap.textContent = state.minimapVisible ? 'Map [Tab]' : 'Map OFF [Tab]';
 }
 
 function toggleMute() {
@@ -119,6 +131,8 @@ btnStart.addEventListener('click', () => startGame(1));
 btnNextNight.addEventListener('click', advanceNight);
 btnEndless.addEventListener('click', advanceNight);
 btnRestart.addEventListener('click', () => startGame(1));
+btnMap.addEventListener('click', toggleMinimap);
+btnSkipPrep.addEventListener('click', () => skipPrepPhase(state));
 btnMute.addEventListener('click', toggleMute);
 btnPhoto.addEventListener('click', togglePhotosensitive);
 btnCam.addEventListener('click', toggleCamera);
@@ -126,6 +140,7 @@ btnCam.addEventListener('click', toggleCamera);
 bindInputListeners(canvas, input, {
   onUserGesture: () => unlockAudio(audio),
   onToggleMute: toggleMute,
+  onToggleMinimap: toggleMinimap,
   onRestart: () => {
     if (state.phase === PHASE_WIN || state.phase === PHASE_LOSE) startGame(1);
   },
@@ -133,6 +148,13 @@ bindInputListeners(canvas, input, {
     if (state.phase === PHASE_NIGHT_CLEAR) advanceNight();
   },
 });
+
+function formatCountdown(seconds) {
+  const s = Math.max(0, Math.ceil(seconds));
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${mins}:${rem < 10 ? '0' : ''}${rem}`;
+}
 
 function updateHUD() {
   if (state.phase === PHASE_TITLE) {
@@ -147,7 +169,7 @@ function updateHUD() {
   nightBadgeEl.textContent = state.nightNumber > state.maxStoryNights
     ? `ENDLESS NIGHT ${state.nightNumber}`
     : `NIGHT ${state.nightNumber} / ${state.maxStoryNights}`;
-  clockEl.textContent = getClockLabel(state.nightProgress);
+  clockEl.textContent = getClockLabel(state.nightProgress, state.prepActive, state.prepTimer, state.prepDuration);
   roomEl.textContent = player.roomName;
   integrityEl.textContent = `${Math.round(state.houseIntegrity)}%`;
   mimicsEl.textContent = `${getActiveMimicCount(state)}/5`;
@@ -166,6 +188,13 @@ function updateHUD() {
   powerBadge.textContent = state.powerOn ? 'POWER ON' : 'POWER OUT';
   powerBadge.className = state.powerOn ? 'badge badge-ok' : 'badge badge-danger';
 
+  if (state.phase === PHASE_PLAYING && state.prepActive) {
+    prepText.textContent = `PREPARE THE HOUSE — Storm hits in ${formatCountdown(state.prepTimer)}`;
+    prepBanner.classList.remove('hidden');
+  } else {
+    prepBanner.classList.add('hidden');
+  }
+
   if (state.statusMessage) {
     statusToast.textContent = state.statusMessage;
     statusToast.classList.remove('hidden');
@@ -174,7 +203,16 @@ function updateHUD() {
   }
 
   const lookId = player.lookingAtEntryId;
-  if (state.phase === PHASE_PLAYING && lookId >= 0) {
+  const grabbedId = player.grabbedFurnitureId;
+  const lookFurnId = player.lookingAtFurnitureId;
+
+  if (state.phase === PHASE_PLAYING && grabbedId >= 0) {
+    const f = state.furniture[grabbedId];
+    pleaText.classList.add('hidden');
+    interactText.textContent = `[G] Drop ${f.label} — slide against a door or window to barricade`;
+    interactFill.style.width = '0%';
+    interactPrompt.classList.remove('hidden');
+  } else if (state.phase === PHASE_PLAYING && lookId >= 0) {
     const e = state.entryPoints[lookId];
     if (e.mimicPleaActive && e.mimicPleaText) {
       pleaText.textContent = e.mimicRevealTimer > 0 && e.mimicTellText
@@ -189,12 +227,25 @@ function updateHUD() {
       : e.kind === ENTRY_HATCH
         ? ' • [O] Open'
         : ' • [Q] Peek • [O] Open';
-    interactText.textContent = getInteractPrompt(e) + extra;
+    const furnHint = lookFurnId >= 0 ? ` • [G] Grab ${state.furniture[lookFurnId].label}` : '';
+    interactText.textContent = getInteractPrompt(e) + extra + furnHint;
     interactFill.style.width = `${Math.round(player.interactHoldProgress * 100)}%`;
+    interactPrompt.classList.remove('hidden');
+  } else if (state.phase === PHASE_PLAYING && lookFurnId >= 0) {
+    const f = state.furniture[lookFurnId];
+    pleaText.classList.add('hidden');
+    interactText.textContent = `[G] Grab ${f.label}`;
+    interactFill.style.width = '0%';
     interactPrompt.classList.remove('hidden');
   } else {
     interactPrompt.classList.add('hidden');
     pleaText.classList.add('hidden');
+  }
+
+  const showMap = state.phase === PHASE_PLAYING && state.minimapVisible;
+  minimapPanel.classList.toggle('hidden', !showMap);
+  if (showMap) {
+    renderFloorPlanMinimap(minimapCanvas, state);
   }
 
   pointerHint.classList.toggle('hidden', input.pointerLocked || state.phase !== PHASE_PLAYING);
@@ -225,7 +276,7 @@ function updateHUD() {
   } else if (state.phase === PHASE_LOSE) {
     endTitle.textContent = "YOU LET THEM IN";
     endTitle.className = 'end-lose';
-    endSubtitle.textContent = `${state.loseReason} Night ${state.nightNumber} ended at ${getClockLabel(state.nightProgress)}.`;
+    endSubtitle.textContent = `${state.loseReason} Night ${state.nightNumber} ended at ${getClockLabel(state.nightProgress, state.prepActive, state.prepTimer, state.prepDuration)}.`;
     btnEndless.classList.add('hidden');
     endOverlay.classList.remove('hidden');
     nightOverlay.classList.add('hidden');

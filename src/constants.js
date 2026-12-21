@@ -4,11 +4,16 @@
 export const FIXED_DT = 1 / 60;
 export const MAX_FRAME_DT = 0.05;
 
-// Each night runs from 3:14 AM to 6:00 AM (166 in-game minutes)
+// Night clock: Prep phase runs 3:00 AM -> 3:14 AM, then Storm/Survival runs 3:14 AM -> 6:00 AM
+export const PREP_START_MINUTES = 3 * 60;       // 3:00 AM = 180
 export const NIGHT_START_MINUTES = 3 * 60 + 14; // 3:14 AM = 194
 export const NIGHT_END_MINUTES = 6 * 60;        // 6:00 AM = 360
-export const NIGHT_DURATION_SECONDS = 165;      // 2m 45s per night (fast, tense, replayable)
+export const NIGHT_DURATION_SECONDS = 165;      // 2m 45s per active storm night
 export const MAX_STORY_NIGHTS = 5;
+
+export function getPrepDurationForNight(nightNumber) {
+  return Math.max(30, 60 - (nightNumber - 1) * 7); // 60s, 53s, 46s, 39s, 32s...
+}
 
 // Game phases
 export const PHASE_TITLE = 0;
@@ -30,6 +35,8 @@ export const PLAYER_MAX_STAMINA = 100;
 export const PLAYER_STAMINA_DRAIN = 28;
 export const PLAYER_STAMINA_REGEN = 18;
 export const INTERACT_RANGE = 3.2;
+export const FURNITURE_GRAB_RANGE = 2.65;
+export const FURNITURE_BARRICADE_DIST = 1.75;
 
 // Entry point kinds
 export const ENTRY_DOOR = 0;
@@ -38,11 +45,11 @@ export const ENTRY_HATCH = 2;
 export const ENTRY_BREAKER = 3;
 
 // Roster of 5 distinct mimic entity archetypes
-export const MONSTER_EYELESS = 0;   // Pale Eyeless Creature (story icon/logo entity)
-export const MONSTER_SHADOW = 1;    // The Shadow Intruder
-export const MONSTER_CLOWN = 2;     // The Mimic Clown
-export const MONSTER_ANTLERED = 3;  // The Antlered Mimic (Wendigo-type)
-export const MONSTER_NEIGHBOR = 4;  // The Neighbor / Doorstep Mimic
+export const MONSTER_EYELESS = 0;
+export const MONSTER_SHADOW = 1;
+export const MONSTER_CLOWN = 2;
+export const MONSTER_ANTLERED = 3;
+export const MONSTER_NEIGHBOR = 4;
 export const MONSTER_COUNT = 5;
 
 export const MONSTER_DEFS = [
@@ -62,7 +69,7 @@ export const MONSTER_DEFS = [
     kind: MONSTER_SHADOW,
     name: 'Shadow Intruder',
     introNight: 2,
-    tell: 'Tall void silhouette flickering in the dark.',
+    tell: 'Four-armed void silhouette flickering in the dark.',
     pleas: [
       'Look closer at the doorway...',
       'Your hallway light is still on.',
@@ -112,7 +119,7 @@ export const MONSTER_DEFS = [
 export const MSTATE_INACTIVE = 0;
 export const MSTATE_STALKING = 1;
 export const MSTATE_APPROACHING = 2;
-export const MSTATE_LURING = 3;      // Knocking/ringing with fake human plea
+export const MSTATE_LURING = 3;
 export const MSTATE_ATTACKING = 4;
 export const MSTATE_RETREATING = 5;
 
@@ -148,8 +155,10 @@ export const AUDIO_PEEP = 16;
 export const AUDIO_DOORBELL = 17;
 export const AUDIO_THUNDER = 18;
 export const AUDIO_DOOR_CREAK_OPEN = 19;
+export const AUDIO_FURNITURE_DRAG = 20;
 
 // Limits for flat arrays
 export const MAX_PLAYERS = 4;
 export const MAX_AUDIO_EVENTS = 32;
 export const MAX_ENTRY_POINTS = 8;
+export const MAX_NOISE_PINGS = 8;

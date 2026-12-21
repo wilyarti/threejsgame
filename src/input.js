@@ -1,5 +1,6 @@
 // Input capture layer with Pointer Lock + graceful drag-to-look & arrow-key fallback.
-// Includes [O] Open/Check Door (tempting mimic trigger) and [N]/Enter next-night advance.
+// Includes [G] Grab/Move Furniture, [Space] Skip Prep, [Tab] Toggle Floor Plan Minimap,
+// [O] Open/Check Door, and [N]/Enter next-night advance.
 
 export function bindInputListeners(canvas, input, callbacks = {}) {
   let isDragging = false;
@@ -8,6 +9,16 @@ export function bindInputListeners(canvas, input, callbacks = {}) {
 
   function onKeyDown(e) {
     const code = e.code;
+    if (code === 'Tab') {
+      e.preventDefault();
+      if (!e.repeat && callbacks.onToggleMinimap) callbacks.onToggleMinimap();
+      return;
+    }
+    if (code === 'Space') {
+      e.preventDefault();
+      if (!e.repeat) input.skipPrepJustPressed = true;
+      return;
+    }
     if (code === 'KeyW' || code === 'ArrowUp') input.forward = true;
     if (code === 'KeyS' || code === 'ArrowDown') input.backward = true;
     if (code === 'KeyA') input.left = true;
@@ -18,6 +29,9 @@ export function bindInputListeners(canvas, input, callbacks = {}) {
     if (code === 'KeyE') {
       if (!input.interact) input.interactJustPressed = true;
       input.interact = true;
+    }
+    if (code === 'KeyG' && !e.repeat) {
+      input.grabFurnitureJustPressed = true;
     }
     if (code === 'KeyQ') {
       if (!input.peep) input.peepJustPressed = true;
@@ -132,6 +146,8 @@ export function clearInputFrameDeltas(input) {
   input.interactJustPressed = false;
   input.peepJustPressed = false;
   input.openDoorJustPressed = false;
+  input.grabFurnitureJustPressed = false;
+  input.skipPrepJustPressed = false;
   input.flashlightJustToggled = false;
   input.cameraJustToggled = false;
 }

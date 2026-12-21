@@ -1,9 +1,12 @@
 // 100% procedural Web Audio API sound engine for "DON'T LET THEM IN".
-// Includes wood-scraping furniture drag SFX, muffled storm rain, rolling thunder, doorbell,
-// drifting/skipping clock tick, stereo knocks, and layered jump-scare stingers.
+// Includes phone SMS vibrate/ping, chore chime, pickup clicks, gunshot boom, wood-scraping
+// furniture drag, muffled storm rain, rolling thunder, doorbell, faster escalating clock tick,
+// stereo knocks, and layered jump-scare stingers.
 
 import {
   PHASE_PLAYING,
+  PHASE_CHORES,
+  PHASE_PREP,
   AUDIO_LOCK,
   AUDIO_BARRICADE,
   AUDIO_SHUTTER,
@@ -24,6 +27,11 @@ import {
   AUDIO_THUNDER,
   AUDIO_DOOR_CREAK_OPEN,
   AUDIO_FURNITURE_DRAG,
+  AUDIO_PHONE_BUZZ,
+  AUDIO_CHORE_DONE,
+  AUDIO_PICKUP,
+  AUDIO_GUNSHOT,
+  AUDIO_GUN_EMPTY,
 } from './constants.js';
 
 export function createAudioEngine() {
@@ -121,22 +129,22 @@ function makePanner(ctx, pan) {
   return ctx.createGain();
 }
 
-function playClockTick(engine, threat, isTock) {
+function playClockTick(engine, threat, isTock, volumeScale = 1.0) {
   const { ctx, masterGain } = engine;
   const now = ctx.currentTime;
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = 'triangle';
-  const baseFreq = isTock ? 960 : 1220;
-  osc.frequency.setValueAtTime(baseFreq * (1 - threat * 0.14), now);
-  osc.frequency.exponentialRampToValueAtTime(240, now + 0.04);
-  const vol = 0.06 + threat * 0.065;
+  const baseFreq = isTock ? 980 : 1280;
+  osc.frequency.setValueAtTime(baseFreq * (1 - threat * 0.12), now);
+  osc.frequency.exponentialRampToValueAtTime(240, now + 0.038);
+  const vol = (0.055 + threat * 0.075) * volumeScale;
   gain.gain.setValueAtTime(vol, now);
-  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.052);
   osc.connect(gain);
   gain.connect(masterGain);
   osc.start(now);
-  osc.stop(now + 0.06);
+  osc.stop(now + 0.058);
 }
 
 function playNoiseBurst(engine, pan, volume, freq, q, dur, filterType = 'bandpass') {
@@ -175,6 +183,43 @@ function playThump(engine, pan, volume, startFreq, endFreq, dur) {
   panner.connect(masterGain);
   osc.start(now);
   osc.stop(now + dur + 0.02);
+}
+
+function playPhoneBuzz(engine, volume) {
+  const { ctx, masterGain } = engine;
+  const now = ctx.currentTime;
+  // Double vibrate buzz
+  for (let i = 0; i < 2; i++) {
+    const t = now + i * 0.22;
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(142, t);
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 340;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(volume * 0.22, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    osc.connect(f);
+    f.connect(g);
+    g.connect(masterGain);
+    osc.start(t);
+    osc.stop(t + 0.17);
+  }
+  // Urgent SMS alert ping
+  [1046.5, 1318.5].forEach((freq, idx) => {
+    const t = now + 0.48 + idx * 0.09;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(volume * 0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+    osc.connect(g);
+    g.connect(masterGain);
+    osc.start(t);
+    osc.stop(t + 0.27);
+  });
 }
 
 function playThunder(engine, pan, volume, pitch) {
@@ -263,9 +308,26 @@ function dispatchAudioEvent(engine, type, pan, volume, pitch) {
       playNoiseBurst(engine, pan, volume * 0.32, 720 * pitch, 1.4, 0.12);
       break;
     case AUDIO_FURNITURE_DRAG:
-      // Heavy low wooden scrape across floorboards
       playNoiseBurst(engine, pan, volume * 0.34, 165 * pitch, 2.2, 0.28, 'lowpass');
       playThump(engine, pan, volume * 0.22, 90 * pitch, 58, 0.22);
+      break;
+    case AUDIO_PHONE_BUZZ:
+      playPhoneBuzz(engine, volume);
+      break;
+    case AUDIO_CHORE_DONE:
+      playThump(engine, 0, volume * 0.28, 440, 660, 0.18);
+      break;
+    case AUDIO_PICKUP:
+      playThump(engine, 0, volume * 0.26, 520 * pitch, 780 * pitch, 0.09);
+      playNoiseBurst(engine, 0, volume * 0.16, 2600, 3.0, 0.05);
+      break;
+    case AUDIO_GUNSHOT:
+      playThump(engine, 0, 1.0, 160, 28, 0.32);
+      playNoiseBurst(engine, 0, 0.92, 1200, 0.55, 0.42, 'lowpass');
+      playNoiseBurst(engine, 0, 0.45, 380, 0.7, 0.85, 'lowpass');
+      break;
+    case AUDIO_GUN_EMPTY:
+      playNoiseBurst(engine, 0, 0.28, 3200, 4.5, 0.04);
       break;
     case AUDIO_SHUTTER:
       playNoiseBurst(engine, pan, volume * 0.3, 900 * pitch, 1.8, 0.24);
@@ -354,20 +416,24 @@ export function updateAudio(engine, state, dt) {
   const now = engine.ctx.currentTime;
   engine.masterGain.gain.setTargetAtTime(state.muted ? 0.0 : 0.72, now, 0.04);
 
-  const storm = state.prepActive ? 0.22 : (state.stormIntensity || 0.5);
-  engine.windGain.gain.setTargetAtTime(0.02 + storm * 0.055, now, 0.25);
-  engine.rainGain.gain.setTargetAtTime(0.022 + storm * 0.055, now, 0.25);
-  engine.humGain.gain.setTargetAtTime(state.phase === PHASE_PLAYING && state.powerOn ? 0.018 : 0.0, now, 0.15);
+  const isActivePhase = state.phase === PHASE_PLAYING || state.phase === PHASE_CHORES || state.phase === PHASE_PREP;
+  const storm = state.phase === PHASE_CHORES ? 0.14 : state.prepActive ? 0.34 : (state.stormIntensity || 0.5);
+  engine.windGain.gain.setTargetAtTime(0.018 + storm * 0.055, now, 0.25);
+  engine.rainGain.gain.setTargetAtTime(0.02 + storm * 0.055, now, 0.25);
+  engine.humGain.gain.setTargetAtTime(isActivePhase && state.powerOn ? 0.018 : 0.0, now, 0.15);
 
-  if (state.phase === PHASE_PLAYING && state.clockStoppedTimer <= 0) {
-    const interval = 1.0 / Math.max(0.7, state.clockTempo);
+  // Faster escalating metronome driven directly by state.clockBpm
+  if (isActivePhase && state.clockStoppedTimer <= 0) {
+    const bpm = Math.max(40, state.clockBpm || 60);
+    const interval = 60.0 / bpm;
+    const volScale = state.phase === PHASE_CHORES ? 0.55 : state.phase === PHASE_PREP ? 0.92 : 1.08;
     engine.tickAccum += dt;
     if (engine.tickAccum >= interval) {
       engine.tickAccum -= interval;
       if (state.clockSkipNext) state.clockSkipNext = false;
       else {
         engine.tickToggle = !engine.tickToggle;
-        playClockTick(engine, state.threatLevel, engine.tickToggle);
+        playClockTick(engine, state.threatLevel, engine.tickToggle, volScale);
       }
     }
   }

@@ -870,3 +870,97 @@ export function buildEntryPointMeshes(scene, entryPoints, textures) {
   }
   return handles;
 }
+
+export function buildPickupMeshes(scene, pickups) {
+  const handles = [];
+  for (let i = 0; i < pickups.length; i++) {
+    const p = pickups[i];
+    const group = new THREE.Group();
+    group.position.set(p.x, 0.92, p.z);
+
+    let mainColor = 0xfacc15;
+    let emissiveColor = 0x713f12;
+    if (p.kind === 1) { // Hammer & Nails
+      mainColor = 0xfb923c;
+      emissiveColor = 0x7c2d12;
+      const handle = makeBox(0.08, 0.42, 0.08, new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.72 }));
+      const head = makeBox(0.28, 0.12, 0.12, new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.7, roughness: 0.35, emissive: emissiveColor, emissiveIntensity: 0.55 }));
+      head.position.y = 0.2;
+      group.add(handle, head);
+    } else if (p.kind === 2) { // Boarding Planks
+      mainColor = 0xc69c6d;
+      emissiveColor = 0x5c3d1e;
+      const pMat = new THREE.MeshStandardMaterial({ color: mainColor, roughness: 0.78, emissive: emissiveColor, emissiveIntensity: 0.45 });
+      const b1 = makeBox(0.58, 0.08, 0.18, pMat); b1.position.y = -0.06;
+      const b2 = makeBox(0.58, 0.08, 0.18, pMat); b2.position.set(0.05, 0.03, 0.03); b2.rotation.y = 0.25;
+      group.add(b1, b2);
+    } else if (p.kind === 3) { // Home-Defense Gun
+      mainColor = 0xef4444;
+      emissiveColor = 0x7f1d1d;
+      const stock = makeBox(0.1, 0.12, 0.36, new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 0.7 }));
+      stock.position.z = -0.18;
+      const barrel = makeBox(0.08, 0.08, 0.48, new THREE.MeshStandardMaterial({ color: 0x22262e, metalness: 0.85, roughness: 0.28, emissive: emissiveColor, emissiveIntensity: 0.6 }));
+      barrel.position.set(0, 0.04, 0.18);
+      group.add(stock, barrel);
+    } else if (p.kind === 4) { // Shells / Ammo
+      mainColor = 0xf87171;
+      emissiveColor = 0x7f1d1d;
+      const box = makeBox(0.28, 0.2, 0.22, new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.55, emissive: emissiveColor, emissiveIntensity: 0.6 }));
+      const stripe = makeBox(0.29, 0.05, 0.23, new THREE.MeshStandardMaterial({ color: 0xfde047 }), false, false);
+      group.add(box, stripe);
+    } else { // Batteries
+      const batMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.3, roughness: 0.4, emissive: emissiveColor, emissiveIntensity: 0.65 });
+      const body = makeBox(0.22, 0.28, 0.18, batMat);
+      const cap = makeBox(0.12, 0.06, 0.12, new THREE.MeshStandardMaterial({ color: 0xe5e7eb, metalness: 0.8 }), false, false);
+      cap.position.y = 0.17;
+      group.add(body, cap);
+    }
+
+    const halo = new THREE.Mesh(
+      new THREE.RingGeometry(0.28, 0.38, 18),
+      new THREE.MeshBasicMaterial({ color: mainColor, side: THREE.DoubleSide, transparent: true, opacity: 0.55 })
+    );
+    halo.rotation.x = -Math.PI / 2;
+    halo.position.y = -0.84;
+    group.add(halo);
+
+    scene.add(group);
+    handles.push({ id: p.id, group, baseY: 0.92, halo });
+  }
+  return handles;
+}
+
+export function buildChoreMarkers(scene, chores) {
+  const handles = [];
+  for (let i = 0; i < chores.length; i++) {
+    const c = chores[i];
+    const group = new THREE.Group();
+    group.position.set(c.x, 0.04, c.z);
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.36, 0.52, 20),
+      new THREE.MeshBasicMaterial({ color: 0xffe066, side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    group.add(ring);
+
+    const diamond = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.16, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffd166 })
+    );
+    diamond.position.y = 1.25;
+    group.add(diamond);
+
+    // Cardboard late-night delivery box at the front door chore
+    let box = null;
+    if (c.key === 'delivery') {
+      box = makeBox(0.56, 0.38, 0.44, new THREE.MeshStandardMaterial({ color: 0xb6895b, roughness: 0.9 }));
+      box.position.y = 0.19;
+      group.add(box);
+    }
+
+    scene.add(group);
+    handles.push({ id: c.id, key: c.key, group, ring, diamond, box });
+  }
+  return handles;
+}

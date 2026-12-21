@@ -8,6 +8,7 @@ import {
   PHASE_WIN,
   PHASE_NIGHT_CLEAR,
   PHASE_LOSE,
+  PHASE_CHORES,
   CAM_OVER_SHOULDER,
   ENTRY_WINDOW,
   ENTRY_BREAKER,
@@ -25,6 +26,8 @@ import {
   buildHouseAndYard,
   buildEntryPointMeshes,
   buildMoveableFurnitureMeshes,
+  buildPickupMeshes,
+  buildChoreMarkers,
   buildPlayerRig,
   buildEyelessRig,
   buildShadowRig,
@@ -106,6 +109,8 @@ export function createRendererContext(canvas, state) {
   buildHouseAndYard(scene, textures);
   const entryHandles = buildEntryPointMeshes(scene, state.entryPoints, textures);
   const furnitureHandles = buildMoveableFurnitureMeshes(scene, state.furniture, textures);
+  const pickupHandles = buildPickupMeshes(scene, state.pickups);
+  const choreHandles = buildChoreMarkers(scene, state.chores);
   const rain = createRainStreaks(scene, 460);
   const dust = createInteriorDust(scene, 140);
 
@@ -124,6 +129,9 @@ export function createRendererContext(canvas, state) {
   moonLight.shadow.camera.top = 20;
   moonLight.shadow.camera.bottom = -20;
   scene.add(moonLight);
+
+  const gunFlashLight = new THREE.PointLight(0xffd27a, 0, 18);
+  scene.add(gunFlashLight);
 
   const emergencyLight = new THREE.PointLight(0xff2218, 0, 12);
   emergencyLight.position.set(6.5, 2.4, -4.0);
@@ -195,10 +203,13 @@ export function createRendererContext(canvas, state) {
     hemiLight,
     moonLight,
     emergencyLight,
+    gunFlashLight,
     lamps,
     flashlight,
     entryHandles,
     furnitureHandles,
+    pickupHandles,
+    choreHandles,
     rain,
     dust,
     playerRig,
@@ -274,10 +285,13 @@ export function renderScene(ctx, state, dt) {
     hemiLight,
     moonLight,
     emergencyLight,
+    gunFlashLight,
     lamps,
     flashlight,
     entryHandles,
     furnitureHandles,
+    pickupHandles,
+    choreHandles,
     rain,
     dust,
     playerRig,
@@ -310,6 +324,12 @@ export function renderScene(ctx, state, dt) {
   moonLight.intensity = 1.2 + state.lightningFlash * 5.2 + dawnFactor * 1.4;
   hemiLight.intensity = state.powerOn ? 0.48 + dawnFactor * 0.42 : 0.24 + dawnFactor * 0.35;
   emergencyLight.intensity = state.powerOn ? 0 : 4.2 + Math.sin(state.simTime * 7.5) * 2.2;
+  if (state.inventory && state.inventory.gunFlashTimer > 0) {
+    gunFlashLight.position.set(player.x, 1.55, player.z);
+    gunFlashLight.intensity = 24 * (state.inventory.gunFlashTimer / 0.14);
+  } else {
+    gunFlashLight.intensity = 0;
+  }
 
   for (let i = 0; i < lamps.length; i++) {
     const l = lamps[i];
@@ -373,6 +393,33 @@ export function renderScene(ctx, state, dt) {
     }
   }
 
+
+  // Sync 3D scavenge pickups
+  for (let i = 0; i < state.pickups.length; i++) {
+    const p = state.pickups[i];
+    const h = pickupHandles[i];
+    h.group.visible = !p.collected;
+    if (!p.collected) {
+      h.group.position.y = h.baseY + Math.sin(state.simTime * 2.8 + i) * 0.08;
+      h.group.rotation.y = state.simTime * 1.15 + i * 0.8;
+    }
+  }
+
+  // Sync chore objective markers during PHASE_CHORES
+  for (let i = 0; i < state.chores.length; i++) {
+    const c = state.chores[i];
+    const h = choreHandles[i];
+    const show = state.phase === PHASE_CHORES && !c.completed;
+    h.group.visible = show || (h.key === 'delivery' && !state.deliveryAccepted && state.phase === PHASE_CHORES);
+    if (h.diamond) {
+      h.diamond.visible = show;
+      h.diamond.position.y = 1.2 + Math.sin(state.simTime * 3.5 + i) * 0.14;
+      h.diamond.rotation.y = state.simTime * 1.8;
+    }
+    if (h.ring) h.ring.visible = show;
+    if (h.box) h.box.visible = !state.deliveryAccepted;
+  }
+
   // Sync all 5 mimic rigs
   const isHallwayScare =
     state.scareState.activeType === SCARE_HALLWAY_SILHOUETTE &&
@@ -389,7 +436,7 @@ export function renderScene(ctx, state, dt) {
       state.breachMonsterKind === m.kind;
 
     const showForHallway = rig.isShadowSTL && isHallwayScare;
-    rig.root.visible = isBreachTarget || showForHallway || (!state.prepActive && m.active && !m.flickerHidden);
+    rig.root.visible = isBreachTarget || showForHallway || (state.phase !== PHASE_CHORES && !state.prepActive && m.active && !m.flickerHidden);
     if (!rig.root.visible) continue;
 
     if (showForHallway) {

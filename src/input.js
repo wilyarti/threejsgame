@@ -1,6 +1,6 @@
 // Input capture layer with Pointer Lock + graceful drag-to-look & arrow-key fallback.
-// Includes [G] Grab/Move Furniture, [Space] Skip Prep, [Tab] Toggle Floor Plan Minimap,
-// [O] Open/Check Door, and [N]/Enter next-night advance.
+// Includes [G] Grab/Move Furniture, [X]/Right-Click Fire Gun, [Space] Skip Chores/Prep,
+// [Tab] Toggle Floor Plan Minimap, [O] Open/Check Door, and [N]/Enter next-night advance.
 
 export function bindInputListeners(canvas, input, callbacks = {}) {
   let isDragging = false;
@@ -32,6 +32,9 @@ export function bindInputListeners(canvas, input, callbacks = {}) {
     }
     if (code === 'KeyG' && !e.repeat) {
       input.grabFurnitureJustPressed = true;
+    }
+    if (code === 'KeyX' && !e.repeat) {
+      input.fireGunJustPressed = true;
     }
     if (code === 'KeyQ') {
       if (!input.peep) input.peepJustPressed = true;
@@ -76,6 +79,11 @@ export function bindInputListeners(canvas, input, callbacks = {}) {
   function onMouseDown(e) {
     if (e.target !== canvas) return;
     if (callbacks.onUserGesture) callbacks.onUserGesture();
+    if (e.button === 2) {
+      e.preventDefault();
+      input.fireGunJustPressed = true;
+      return;
+    }
     if (e.button === 0) {
       if (document.pointerLockElement !== canvas) {
         try {
@@ -103,6 +111,10 @@ export function bindInputListeners(canvas, input, callbacks = {}) {
     }
   }
 
+  function onContextMenu(e) {
+    if (e.target === canvas) e.preventDefault();
+  }
+
   function onPointerLockChange() {
     input.pointerLocked = document.pointerLockElement === canvas;
     if (!input.pointerLocked) isDragging = false;
@@ -125,6 +137,7 @@ export function bindInputListeners(canvas, input, callbacks = {}) {
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('mousemove', onMouseMove);
   canvas.addEventListener('mousedown', onMouseDown);
+  canvas.addEventListener('contextmenu', onContextMenu);
   window.addEventListener('mouseup', onMouseUp);
   document.addEventListener('pointerlockchange', onPointerLockChange);
   window.addEventListener('blur', onBlur);
@@ -134,6 +147,7 @@ export function bindInputListeners(canvas, input, callbacks = {}) {
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('mousemove', onMouseMove);
     canvas.removeEventListener('mousedown', onMouseDown);
+    canvas.removeEventListener('contextmenu', onContextMenu);
     window.removeEventListener('mouseup', onMouseUp);
     document.removeEventListener('pointerlockchange', onPointerLockChange);
     window.removeEventListener('blur', onBlur);
@@ -148,6 +162,7 @@ export function clearInputFrameDeltas(input) {
   input.openDoorJustPressed = false;
   input.grabFurnitureJustPressed = false;
   input.skipPrepJustPressed = false;
+  input.fireGunJustPressed = false;
   input.flashlightJustToggled = false;
   input.cameraJustToggled = false;
 }

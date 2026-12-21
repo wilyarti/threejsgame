@@ -1,6 +1,6 @@
 // Diegetic architectural 2D floor plan minimap driven strictly by houseLayout.js and flat state.
-// Shows rooms, walls, entry points (live security colors + pulsing knock/plea rings),
-// moveable furniture blocks, player marker + flashlight cone, and acoustic noise pings.
+// Shows rooms, walls, chores (PHASE_CHORES), scavenge pickups, entry points, moveable furniture,
+// player marker + flashlight cone, and acoustic noise pings.
 // Does NOT wallhack yard monsters unless revealed by Q peek or a lightning flash!
 
 import {
@@ -12,7 +12,15 @@ import {
   HOUSE_MIN_Z,
   HOUSE_MAX_Z,
 } from './houseLayout.js';
-import { ENTRY_BREAKER } from './constants.js';
+import {
+  ENTRY_BREAKER,
+  PHASE_CHORES,
+  PICKUP_BATTERY,
+  PICKUP_HAMMER,
+  PICKUP_PLANKS,
+  PICKUP_GUN,
+  PICKUP_AMMO,
+} from './constants.js';
 import { isEntrySecured } from './state.js';
 
 export function renderFloorPlanMinimap(canvas, state) {
@@ -24,11 +32,9 @@ export function renderFloorPlanMinimap(canvas, state) {
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
-  // Blueprint dark translucent background
   ctx.fillStyle = 'rgba(8, 12, 20, 0.86)';
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle architectural grid
   ctx.strokeStyle = 'rgba(130, 175, 220, 0.08)';
   ctx.lineWidth = 1;
   for (let gx = 0; gx < w; gx += 18) {
@@ -38,7 +44,6 @@ export function renderFloorPlanMinimap(canvas, state) {
     ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
   }
 
-  // World -> canvas mapping (include front porch z: 6..9.2)
   const pad = 14;
   const worldMinX = HOUSE_MIN_X - 0.8;
   const worldMaxX = HOUSE_MAX_X + 0.8;
@@ -59,7 +64,7 @@ export function renderFloorPlanMinimap(canvas, state) {
   ctx.lineWidth = 1;
   const px0 = mx(-4.5);
   const py0 = my(6.0);
-  const pw = (4.5 - -4.5) * scale;
+  const pw = 9.0 * scale;
   const ph = 3.0 * scale;
   ctx.fillRect(px0, py0, pw, ph);
   ctx.strokeRect(px0, py0, pw, ph);
@@ -126,39 +131,70 @@ export function renderFloorPlanMinimap(canvas, state) {
     );
   }
 
-  // Acoustic noise ripple pings (knocks, doorbells, forced attacks)
+  const pulse = 0.5 + 0.5 * Math.sin(state.simTime * 7);
+
+  // Scavenge pickups (glowing tiny color-coded markers)
+  for (let i = 0; i < state.pickups.length; i++) {
+    const p = state.pickups[i];
+    if (p.collected) continue;
+    const px = mx(p.x);
+    const py = my(p.z);
+    let col = '#fde047';
+    if (p.kind === PICKUP_BATTERY) col = '#facc15';
+    else if (p.kind === PICKUP_HAMMER) col = '#fb923c';
+    else if (p.kind === PICKUP_PLANKS) col = '#d4a373';
+    else if (p.kind === PICKUP_GUN) col = '#f87171';
+    else if (p.kind === PICKUP_AMMO) col = '#fca5a5';
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(px, py, 2.7 + pulse * 0.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Subtle chore objective diamonds during PHASE_CHORES
+  if (state.phase === PHASE_CHORES) {
+    for (let i = 0; i < state.chores.length; i++) {
+      const c = state.chores[i];
+      if (c.completed) continue;
+      const cx = mx(c.x);
+      const cy = my(c.z);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = `rgba(255, 224, 102, ${(0.65 + 0.35 * pulse).toFixed(2)})`;
+      ctx.fillRect(-3.6, -3.6, 7.2, 7.2);
+      ctx.restore();
+    }
+  }
+
+  // Acoustic noise ripple pings (knocks, attacks, gunshots)
   for (let i = 0; i < state.noisePings.length; i++) {
     const p = state.noisePings[i];
     const t = p.age / p.maxAge;
-    const radius = 6 + t * 24;
-    ctx.strokeStyle = p.kind === 'attack'
-      ? `rgba(255, 70, 70, ${(1 - t).toFixed(2)})`
-      : `rgba(255, 190, 80, ${(1 - t).toFixed(2)})`;
-    ctx.lineWidth = 2;
+    const radius = p.kind === 'gunshot' ? 10 + t * 52 : 6 + t * 24;
+    ctx.strokeStyle = p.kind === 'gunshot'
+      ? `rgba(255, 255, 255, ${(1 - t).toFixed(2)})`
+      : p.kind === 'attack'
+        ? `rgba(255, 70, 70, ${(1 - t).toFixed(2)})`
+        : `rgba(255, 190, 80, ${(1 - t).toFixed(2)})`;
+    ctx.lineWidth = p.kind === 'gunshot' ? 2.6 : 2;
     ctx.beginPath();
     ctx.arc(mx(p.x), my(p.z), radius, 0, Math.PI * 2);
     ctx.stroke();
   }
 
   // Entry points color-coded by live security state
-  const pulse = 0.5 + 0.5 * Math.sin(state.simTime * 8);
   for (let i = 0; i < state.entryPoints.length; i++) {
     const e = state.entryPoints[i];
     const ex = mx(e.x);
     const ey = my(e.z);
 
-    let color = '#ff4d4d'; // unlocked
-    if (e.breached) {
-      color = '#7f1d1d';
-    } else if (e.kind === ENTRY_BREAKER) {
-      color = e.powerOn ? '#34c759' : '#ff3b30';
-    } else if (e.furnitureBarricaded) {
-      color = '#38bdf8';
-    } else if (e.boards > 0) {
-      color = '#fbbf24';
-    } else if (isEntrySecured(e) || e.locked || e.shuttersClosed) {
-      color = '#34c759';
-    }
+    let color = '#ff4d4d';
+    if (e.breached) color = '#7f1d1d';
+    else if (e.kind === ENTRY_BREAKER) color = e.powerOn ? '#34c759' : '#ff3b30';
+    else if (e.furnitureBarricaded) color = '#38bdf8';
+    else if (e.boards > 0) color = '#fbbf24';
+    else if (isEntrySecured(e) || e.locked || e.shuttersClosed) color = '#34c759';
 
     if (e.mimicPleaActive || e.monsterPressure > 0.25) {
       ctx.strokeStyle = `rgba(255, 150, 40, ${(0.45 + 0.55 * pulse).toFixed(2)})`;
@@ -176,7 +212,6 @@ export function renderFloorPlanMinimap(canvas, state) {
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Only draw monster blip if explicitly revealed by Q peek or lightning flash!
     if (e.mimicRevealTimer > 0 && e.peepMonsterVisible >= 0) {
       ctx.fillStyle = '#ff3b30';
       ctx.beginPath();
@@ -210,7 +245,6 @@ export function renderFloorPlanMinimap(canvas, state) {
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  // Subtle corner frame & legend strip
   ctx.strokeStyle = 'rgba(160, 200, 245, 0.32)';
   ctx.lineWidth = 1.5;
   ctx.strokeRect(0.75, 0.75, w - 1.5, h - 1.5);

@@ -1,5 +1,6 @@
 // Flat Casey Muratori-style state structs for "DON'T LET THEM IN" (Don't Open the Door).
-// Includes prep phase, moveable furniture[], acoustic noise pings[], and 5-entity mimic roster.
+// Includes Mum's Chores phase, 60s scavenge/prep phase, supply inventory/pickups,
+// moveable furniture[], acoustic noise pings[], and 5-entity mimic roster.
 
 import {
   PHASE_TITLE,
@@ -21,7 +22,13 @@ import {
   MAX_NOISE_PINGS,
   getPrepDurationForNight,
 } from './constants.js';
-import { ENTRY_POINT_DEFS, MOVEABLE_FURNITURE_DEFS } from './houseLayout.js';
+import {
+  ENTRY_POINT_DEFS,
+  MOVEABLE_FURNITURE_DEFS,
+  CHORE_DEFS,
+  PICKUP_DEFS,
+} from './houseLayout.js';
+import { nextRandom } from './rng.js';
 
 export function createPlayerEntity(id, x = 0, z = 3.0) {
   return {
@@ -40,14 +47,17 @@ export function createPlayerEntity(id, x = 0, z = 3.0) {
     walkPhase: 0,
     footstepAccum: 0,
     flashlightOn: true,
-    battery: 100,
+    battery: 68, // Starts partially used so grabbing batteries matters!
     sanity: 100,
     roomName: 'Hallway',
     lookingAtEntryId: -1,
     lookingAtFurnitureId: -1,
+    lookingAtChoreId: -1,
+    lookingAtPickupId: -1,
     grabbedFurnitureId: -1,
     dragAudioCooldown: 0,
     interactHoldProgress: 0,
+    choreHoldProgress: 0,
     interactHolding: false,
     peepingEntryId: -1,
     name: id === 0 ? 'Player 1' : `Player ${id + 1}`,
@@ -68,7 +78,8 @@ export function createInputState() {
     peepJustPressed: false,
     openDoorJustPressed: false,
     grabFurnitureJustPressed: false, // 'G' — grab/drop moveable furniture
-    skipPrepJustPressed: false,      // 'Space' — skip planning/prep phase early
+    skipPrepJustPressed: false,      // 'Space' — skip chores/prep phase early
+    fireGunJustPressed: false,       // 'X' or Right-Click — fire home-defense gun
     turnLeft: false,
     turnRight: false,
     flashlightJustToggled: false,
@@ -95,6 +106,48 @@ export function createFurnitureState(def, index) {
     grabbedBy: -1,
     barricadingEntryId: -1,
     shakeTimer: 0,
+  };
+}
+
+export function createChoreState(def, index) {
+  return {
+    id: index,
+    key: def.key,
+    label: def.label,
+    room: def.room,
+    hint: def.hint,
+    x: def.x,
+    z: def.z,
+    duration: def.duration,
+    progress: 0,
+    completed: false,
+  };
+}
+
+export function createPickupState(def, index) {
+  return {
+    id: index,
+    key: def.key,
+    kind: def.kind,
+    label: def.label,
+    room: def.room,
+    x: def.x,
+    z: def.z,
+    value: def.value,
+    collected: false,
+  };
+}
+
+export function createInventoryState() {
+  return {
+    hasHammer: false,
+    nails: 0,
+    planks: 0,
+    hasGun: false,
+    ammo: 0,
+    batteriesPicked: 0,
+    gunCooldown: 0,
+    gunFlashTimer: 0,
   };
 }
 
@@ -155,6 +208,7 @@ export function createMonsterState(kind, startX, startZ, waypointIdx, nightNumbe
     waypointIdx,
     stateTimer: 3.5 + kind * 1.4,
     attackCooldown: 2.6,
+    staggerTimer: 0,
     aggression: 0.18,
     visible: active,
     peekingAtEntryId: -1,
@@ -166,6 +220,7 @@ export function createMonsterState(kind, startX, startZ, waypointIdx, nightNumbe
     scareZ: startZ,
     scareYaw: 0,
     flickerHidden: false,
+    breachedEntryId: -1,
   };
 }
 
@@ -192,7 +247,8 @@ export function pushAudioEvent(state, type, pan = 0, volume = 0.8, pitch = 1.0) 
 export function pushNoisePing(state, x, z, kind = 'knock') {
   const pings = state.noisePings;
   if (pings.length >= MAX_NOISE_PINGS) pings.shift();
-  pings.push({ x, z, age: 0, maxAge: 2.2, kind });
+  const maxAge = kind === 'gunshot' ? 3.8 : 2.2;
+  pings.push({ x, z, age: 0, maxAge, kind });
 }
 
 const MONSTER_SPAWNS = [
@@ -204,12 +260,15 @@ const MONSTER_SPAWNS = [
 ];
 
 export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
+  const rng = { seed: seed >>> 0 || 0x12345678 };
   const entryPoints = new Array(MAX_ENTRY_POINTS);
   for (let i = 0; i < ENTRY_POINT_DEFS.length; i++) {
     entryPoints[i] = createEntryPointState(ENTRY_POINT_DEFS[i]);
   }
 
   const furniture = MOVEABLE_FURNITURE_DEFS.map((def, idx) => createFurnitureState(def, idx));
+  const chores = CHORE_DEFS.map((def, idx) => createChoreState(def, idx));
+  const pickups = PICKUP_DEFS.map((def, idx) => createPickupState(def, idx));
 
   const monsters = new Array(MONSTER_COUNT);
   for (let k = 0; k < MONSTER_COUNT; k++) {
@@ -221,6 +280,10 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
   const prepDuration = getPrepDurationForNight(nightNumber);
   const stormIntensity = Math.min(1.0, 0.45 + (nightNumber - 1) * 0.14);
 
+  // Randomized SMS trigger during PHASE_CHORES (18–42s or after 1–2 chores)
+  const choreTextTimer = 18 + nextRandom(rng) * 24;
+  const choreTriggerThreshold = nextRandom(rng) < 0.5 ? 1 : 2;
+
   return {
     phase: PHASE_TITLE,
     nightNumber,
@@ -229,11 +292,29 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
     stormTime: 0,
     tickCount: 0,
     nightProgress: 0, // 0.0 (3:14 AM) -> 1.0 (6:00 AM)
-    // Prep / planning phase before storm hits (3:00 AM -> 3:14 AM)
+
+    // Pre-stage Mum's Chores -> 60s Lockdown Scavenge/Prep phase
+    chores,
+    choresCompletedCount: 0,
+    choreTextTimer,
+    choreTriggerThreshold,
+    deliveryAccepted: false,
+    phoneAlert: {
+      active: false,
+      timer: 0,
+      sender: 'MUM',
+      text: '',
+    },
+
+    // Prep / planning / scavenge phase before storm hits (3:00 AM -> 3:14 AM)
     prepActive: true,
     prepDuration,
     prepTimer: prepDuration,
-    rng: { seed: seed >>> 0 || 0x12345678 },
+    rng,
+
+    // Scavenge supplies & inventory
+    pickups,
+    inventory: createInventoryState(),
 
     // Stats & progression
     tricksResisted: 0,
@@ -252,8 +333,9 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
     pendingThunderDelay: 0,
     nextCreakTimer: 6.5,
 
-    // Clock / metronome
-    clockTempo: 1.0,
+    // Clock / metronome (faster escalating BPM curve)
+    clockBpm: 52,
+    clockTempo: 52 / 60,
     clockStoppedTimer: 0,
     clockSkipNext: false,
 
@@ -362,7 +444,8 @@ export function getEntrySecurityScore(entry) {
   return Math.min(1, score);
 }
 
-export function getClockLabel(nightProgress, prepActive = false, prepTimer = 0, prepDuration = 60) {
+export function getClockLabel(nightProgress, prepActive = false, prepTimer = 0, prepDuration = 60, isChores = false) {
+  if (isChores) return '2:56 AM';
   let totalMinutes;
   if (prepActive && prepDuration > 0) {
     const p = 1 - Math.max(0, Math.min(1, prepTimer / prepDuration));

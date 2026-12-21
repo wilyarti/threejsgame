@@ -1,8 +1,18 @@
 // Single source of truth for house geometry, wall AABBs, rooms, static & moveable furniture,
-// flickering lamps, entry points, and yard layout.
+// flickering lamps, entry points, chores, supply pickups, and yard layout.
 // Consumed identically by physics collision, Three.js rendering, and the 2D floor plan minimap.
 
-import { ENTRY_DOOR, ENTRY_WINDOW, ENTRY_HATCH, ENTRY_BREAKER } from './constants.js';
+import {
+  ENTRY_DOOR,
+  ENTRY_WINDOW,
+  ENTRY_HATCH,
+  ENTRY_BREAKER,
+  PICKUP_BATTERY,
+  PICKUP_HAMMER,
+  PICKUP_PLANKS,
+  PICKUP_GUN,
+  PICKUP_AMMO,
+} from './constants.js';
 
 export const HOUSE_MIN_X = -7.5;
 export const HOUSE_MAX_X = 7.5;
@@ -73,7 +83,6 @@ export const STATIC_FURNITURE = [
 ];
 
 // 8 moveable furniture pieces promoted into live flat state (`state.furniture[]`)
-// Players can grab/slide these with [G] to barricade doors and windows!
 export const MOVEABLE_FURNITURE_DEFS = [
   { id: 'sofa', label: 'Living Sofa', kind: 'sofa', x: -5.0, z: 1.0, w: 2.2, d: 0.92, h: 0.92, mass: 3.0, color: 0x613230 },
   { id: 'armchair', label: 'Armchair', kind: 'armchair', x: -3.0, z: 4.7, w: 0.95, d: 0.92, h: 0.9, mass: 1.6, color: 0x4b4338 },
@@ -85,7 +94,6 @@ export const MOVEABLE_FURNITURE_DEFS = [
   { id: 'console_hall', label: 'Hall Console', kind: 'console', x: -1.35, z: -2.2, w: 0.92, d: 0.48, h: 0.85, mass: 1.8, color: 0x4e3524 },
 ];
 
-// Keep backward-compatible FURNITURE alias (static only)
 export const FURNITURE = STATIC_FURNITURE;
 
 export const LAMP_DEF = [
@@ -97,15 +105,45 @@ export const LAMP_DEF = [
   { id: 'lamp_utility', x: 5.2, y: 3.0, z: -3.2, color: 0xffd599, intensity: 7.5, distance: 9 },
 ];
 
+// All exterior approach coordinates sit cleanly OUTSIDE the house exterior walls + margin.
+// Note: basement_hatch is accessed from the Utility Room inside, so monsters targeting it
+// prowl/scrape outside the East Utility wall (9.45, -2.6) rather than walking inside!
 export const ENTRY_POINT_DEFS = [
-  { id: 0, key: 'front_door', label: 'Front Door', room: 'Hallway', kind: ENTRY_DOOR, x: 0.0, y: 1.2, z: 5.95, nx: 0, nz: 1, outsideX: 0.0, outsideZ: 8.8, maxBoards: 2, width: 1.8 },
-  { id: 1, key: 'back_door', label: 'Back Door', room: 'Hallway', kind: ENTRY_DOOR, x: 0.0, y: 1.2, z: -5.95, nx: 0, nz: -1, outsideX: 0.0, outsideZ: -9.0, maxBoards: 2, width: 1.8 },
-  { id: 2, key: 'living_window', label: 'Living Room Window', room: 'Living Room', kind: ENTRY_WINDOW, x: -7.45, y: 1.7, z: 3.0, nx: -1, nz: 0, outsideX: -9.3, outsideZ: 3.0, maxBoards: 2, width: 1.8 },
-  { id: 3, key: 'kitchen_window', label: 'Kitchen Window', room: 'Kitchen', kind: ENTRY_WINDOW, x: -7.45, y: 1.7, z: -3.2, nx: -1, nz: 0, outsideX: -9.3, outsideZ: -3.2, maxBoards: 2, width: 1.8 },
-  { id: 4, key: 'bedroom_window', label: 'Bedroom Window', room: 'Bedroom', kind: ENTRY_WINDOW, x: 7.45, y: 1.7, z: 3.0, nx: 1, nz: 0, outsideX: 9.3, outsideZ: 3.0, maxBoards: 2, width: 1.8 },
-  { id: 5, key: 'hallway_window', label: 'Porch Window', room: 'Living Room', kind: ENTRY_WINDOW, x: -4.8, y: 1.7, z: 5.95, nx: 0, nz: 1, outsideX: -4.8, outsideZ: 7.8, maxBoards: 2, width: 1.8 },
-  { id: 6, key: 'basement_hatch', label: 'Basement Hatch', room: 'Utility Room', kind: ENTRY_HATCH, x: 4.8, y: 0.15, z: -2.6, nx: 0, nz: -1, outsideX: 4.8, outsideZ: -2.6, maxBoards: 2, width: 1.6 },
-  { id: 7, key: 'power_breaker', label: 'Power Breaker', room: 'Utility Room', kind: ENTRY_BREAKER, x: 7.25, y: 1.45, z: -4.4, nx: -1, nz: 0, outsideX: 7.25, outsideZ: -4.4, maxBoards: 0, width: 0.8 },
+  { id: 0, key: 'front_door', label: 'Front Door', room: 'Hallway', kind: ENTRY_DOOR, x: 0.0, y: 1.2, z: 5.95, nx: 0, nz: 1, outsideX: 0.0, outsideZ: 8.85, maxBoards: 2, width: 1.8 },
+  { id: 1, key: 'back_door', label: 'Back Door', room: 'Hallway', kind: ENTRY_DOOR, x: 0.0, y: 1.2, z: -5.95, nx: 0, nz: -1, outsideX: 0.0, outsideZ: -8.95, maxBoards: 2, width: 1.8 },
+  { id: 2, key: 'living_window', label: 'Living Room Window', room: 'Living Room', kind: ENTRY_WINDOW, x: -7.45, y: 1.7, z: 3.0, nx: -1, nz: 0, outsideX: -9.45, outsideZ: 3.0, maxBoards: 2, width: 1.8 },
+  { id: 3, key: 'kitchen_window', label: 'Kitchen Window', room: 'Kitchen', kind: ENTRY_WINDOW, x: -7.45, y: 1.7, z: -3.2, nx: -1, nz: 0, outsideX: -9.45, outsideZ: -3.2, maxBoards: 2, width: 1.8 },
+  { id: 4, key: 'bedroom_window', label: 'Bedroom Window', room: 'Bedroom', kind: ENTRY_WINDOW, x: 7.45, y: 1.7, z: 3.0, nx: 1, nz: 0, outsideX: 9.45, outsideZ: 3.0, maxBoards: 2, width: 1.8 },
+  { id: 5, key: 'hallway_window', label: 'Porch Window', room: 'Living Room', kind: ENTRY_WINDOW, x: -4.8, y: 1.7, z: 5.95, nx: 0, nz: 1, outsideX: -4.8, outsideZ: 8.15, maxBoards: 2, width: 1.8 },
+  { id: 6, key: 'basement_hatch', label: 'Basement Hatch', room: 'Utility Room', kind: ENTRY_HATCH, x: 4.8, y: 0.15, z: -2.6, nx: 1, nz: 0, outsideX: 9.45, outsideZ: -2.6, maxBoards: 2, width: 1.6 },
+  { id: 7, key: 'power_breaker', label: 'Power Breaker', room: 'Utility Room', kind: ENTRY_BREAKER, x: 7.25, y: 1.45, z: -4.4, nx: -1, nz: 0, outsideX: 9.45, outsideZ: -4.4, maxBoards: 0, width: 0.8 },
+];
+
+// 3 interactive pre-stage chores for PHASE_CHORES ("Mum's Chores")
+export const CHORE_DEFS = [
+  { id: 0, key: 'dishes', label: 'Wash the Dishes', room: 'Kitchen', x: -4.8, z: -4.45, duration: 1.4, hint: 'Kitchen sink' },
+  { id: 1, key: 'clothes', label: 'Put Away the Clothes', room: 'Bedroom', x: 4.15, z: 4.35, duration: 1.4, hint: 'Bedroom bed' },
+  { id: 2, key: 'delivery', label: 'Accept Late-Night Delivery', room: 'Hallway', x: 0.0, z: 4.95, duration: 0.9, hint: 'Front door mat' },
+];
+
+// Physical scavenge supplies scattered across the house for the 60s lockdown countdown
+export const PICKUP_DEFS = [
+  { id: 0, key: 'bat_hall', kind: PICKUP_BATTERY, label: 'Batteries', x: -1.15, z: -2.55, value: 55, room: 'Hallway' },
+  { id: 1, key: 'bat_living', kind: PICKUP_BATTERY, label: 'Batteries', x: -6.55, z: 4.65, value: 55, room: 'Living Room' },
+  { id: 2, key: 'hammer_util', kind: PICKUP_HAMMER, label: 'Hammer & Nails', x: 3.1, z: -4.45, value: 8, room: 'Utility Room' },
+  { id: 3, key: 'planks_util', kind: PICKUP_PLANKS, label: 'Boarding Planks (+3)', x: 5.5, z: -4.65, value: 3, room: 'Utility Room' },
+  { id: 4, key: 'planks_hall', kind: PICKUP_PLANKS, label: 'Boarding Planks (+3)', x: 1.25, z: 4.75, value: 3, room: 'Hallway' },
+  { id: 5, key: 'planks_kit', kind: PICKUP_PLANKS, label: 'Boarding Planks (+2)', x: -6.35, z: -1.65, value: 2, room: 'Kitchen' },
+  { id: 6, key: 'gun_bed', kind: PICKUP_GUN, label: 'Home-Defense Gun (2)', x: 6.4, z: 4.4, value: 2, room: 'Bedroom' },
+  { id: 7, key: 'ammo_kit', kind: PICKUP_AMMO, label: 'Shells (+2)', x: -3.45, z: -4.65, value: 2, room: 'Kitchen' },
+];
+
+// Exterior perimeter routing corners strictly outside house walls + MONSTER_EXT_MARGIN
+export const EXTERIOR_CORNERS = [
+  { x: -9.8, z: -8.6 },
+  { x: 9.8, z: -8.6 },
+  { x: 9.8, z: 8.6 },
+  { x: -9.8, z: 8.6 },
 ];
 
 export const YARD_WAYPOINTS = [
@@ -113,9 +151,9 @@ export const YARD_WAYPOINTS = [
   { x: -10.5, z: 10.5 },
   { x: -13.0, z: 3.0 },
   { x: -13.0, z: -4.0 },
-  { x: -9.5, z: -11.5 },
+  { x: -9.8, z: -11.5 },
   { x: 0.0, z: -12.5 },
-  { x: 9.5, z: -11.0 },
+  { x: 9.8, z: -11.0 },
   { x: 13.0, z: -3.0 },
   { x: 13.0, z: 3.5 },
   { x: 10.5, z: 10.5 },

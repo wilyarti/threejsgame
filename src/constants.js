@@ -21,6 +21,8 @@ export const PHASE_PLAYING = 1;
 export const PHASE_NIGHT_CLEAR = 2;
 export const PHASE_WIN = 3;
 export const PHASE_LOSE = 4;
+export const PHASE_CHORES = 5;
+export const PHASE_PREP = 6;
 
 // Camera modes
 export const CAM_FIRST_PERSON = 0;
@@ -35,14 +37,26 @@ export const PLAYER_MAX_STAMINA = 100;
 export const PLAYER_STAMINA_DRAIN = 28;
 export const PLAYER_STAMINA_REGEN = 18;
 export const INTERACT_RANGE = 3.2;
+export const CHORE_RANGE = 2.6;
+export const PICKUP_RANGE = 2.5;
 export const FURNITURE_GRAB_RANGE = 2.65;
 export const FURNITURE_BARRICADE_DIST = 1.75;
+
+// Exterior safety margin keeping non-breaching monsters outside house walls
+export const MONSTER_EXT_MARGIN = 0.85;
 
 // Entry point kinds
 export const ENTRY_DOOR = 0;
 export const ENTRY_WINDOW = 1;
 export const ENTRY_HATCH = 2;
 export const ENTRY_BREAKER = 3;
+
+// Supply pickup kinds
+export const PICKUP_BATTERY = 0;
+export const PICKUP_HAMMER = 1;
+export const PICKUP_PLANKS = 2;
+export const PICKUP_GUN = 3;
+export const PICKUP_AMMO = 4;
 
 // Roster of 5 distinct mimic entity archetypes
 export const MONSTER_EYELESS = 0;
@@ -156,6 +170,11 @@ export const AUDIO_DOORBELL = 17;
 export const AUDIO_THUNDER = 18;
 export const AUDIO_DOOR_CREAK_OPEN = 19;
 export const AUDIO_FURNITURE_DRAG = 20;
+export const AUDIO_PHONE_BUZZ = 21;
+export const AUDIO_CHORE_DONE = 22;
+export const AUDIO_PICKUP = 23;
+export const AUDIO_GUNSHOT = 24;
+export const AUDIO_GUN_EMPTY = 25;
 
 // Limits for flat arrays
 export const MAX_PLAYERS = 4;

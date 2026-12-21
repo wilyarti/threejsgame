@@ -1,8 +1,11 @@
 // Pure fixed-timestep simulation logic for "DON'T LET THEM IN" (Don't Open the Door).
 // Zero DOM, zero Three.js, zero Web Audio imports — runs cleanly in both browser and Node tests.
+// Features perimeter monster routing + exterior AABB clamping so monsters never clip through walls.
 
 import {
   PHASE_PLAYING,
+  PHASE_CHORES,
+  PHASE_PREP,
   PHASE_NIGHT_CLEAR,
   PHASE_WIN,
   PHASE_LOSE,
@@ -16,12 +19,20 @@ import {
   PLAYER_STAMINA_DRAIN,
   PLAYER_STAMINA_REGEN,
   INTERACT_RANGE,
+  CHORE_RANGE,
+  PICKUP_RANGE,
   FURNITURE_GRAB_RANGE,
   FURNITURE_BARRICADE_DIST,
+  MONSTER_EXT_MARGIN,
   ENTRY_DOOR,
   ENTRY_WINDOW,
   ENTRY_HATCH,
   ENTRY_BREAKER,
+  PICKUP_BATTERY,
+  PICKUP_HAMMER,
+  PICKUP_PLANKS,
+  PICKUP_GUN,
+  PICKUP_AMMO,
   MONSTER_DEFS,
   MONSTER_SHADOW,
   MONSTER_CLOWN,
@@ -51,11 +62,17 @@ import {
   AUDIO_THUNDER,
   AUDIO_DOOR_CREAK_OPEN,
   AUDIO_FURNITURE_DRAG,
+  AUDIO_PHONE_BUZZ,
+  AUDIO_CHORE_DONE,
+  AUDIO_PICKUP,
+  AUDIO_GUNSHOT,
+  AUDIO_GUN_EMPTY,
 } from './constants.js';
 import {
   WALL_SEGMENTS,
   STATIC_FURNITURE,
   YARD_WAYPOINTS,
+  EXTERIOR_CORNERS,
   HOUSE_MIN_X,
   HOUSE_MAX_X,
   HOUSE_MIN_Z,
@@ -87,6 +104,133 @@ function circleIntersectsAABB(cx, cz, r, minX, maxX, minZ, maxZ) {
 
 function aabbIntersectsAABB(ax0, az0, ax1, az1, bx0, bz0, bx1, bz1) {
   return ax0 < bx1 && ax1 > bx0 && az0 < bz1 && az1 > bz0;
+}
+
+// Slab intersection test: does 2D segment (ax,az)->(bx,bz) intersect AABB [minX,maxX]x[minZ,maxZ]?
+function segmentIntersectsAABB(ax, az, bx, bz, minX, maxX, minZ, maxZ) {
+  const dx = bx - ax;
+  const dz = bz - az;
+  let tmin = 0;
+  let tmax = 1;
+
+  if (Math.abs(dx) < 1e-6) {
+    if (ax < minX || ax > maxX) return false;
+  } else {
+    const inv = 1 / dx;
+    let t1 = (minX - ax) * inv;
+    let t2 = (maxX - ax) * inv;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return false;
+  }
+
+  if (Math.abs(dz) < 1e-6) {
+    if (az < minZ || az > maxZ) return false;
+  } else {
+    const inv = 1 / dz;
+    let t1 = (minZ - az) * inv;
+    let t2 = (maxZ - az) * inv;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return false;
+  }
+
+  return true;
+}
+
+// Clamp non-breaching monster strictly outside the expanded exterior house AABB.
+export function clampMonsterOutsideHouse(monster) {
+  if (monster.breachedEntryId >= 0) return;
+  const minX = HOUSE_MIN_X - MONSTER_EXT_MARGIN;
+  const maxX = HOUSE_MAX_X + MONSTER_EXT_MARGIN;
+  const minZ = HOUSE_MIN_Z - MONSTER_EXT_MARGIN;
+  const maxZ = HOUSE_MAX_Z + MONSTER_EXT_MARGIN;
+
+  if (monster.x > minX && monster.x < maxX && monster.z > minZ && monster.z < maxZ) {
+    const dLeft = monster.x - minX;
+    const dRight = maxX - monster.x;
+    const dNorth = monster.z - minZ;
+    const dSouth = maxZ - monster.z;
+    const m = Math.min(dLeft, dRight, dNorth, dSouth);
+    if (m === dLeft) monster.x = minX;
+    else if (m === dRight) monster.x = maxX;
+    else if (m === dNorth) monster.z = minZ;
+    else monster.z = maxZ;
+  }
+}
+
+// Route smoothly around the exterior corners whenever a straight line would cut through the house.
+function moveTowardsOutsideHouse(monster, tx, tz, speed, dt) {
+  const minX = HOUSE_MIN_X - MONSTER_EXT_MARGIN;
+  const maxX = HOUSE_MAX_X + MONSTER_EXT_MARGIN;
+  const minZ = HOUSE_MIN_Z - MONSTER_EXT_MARGIN;
+  const maxZ = HOUSE_MAX_Z + MONSTER_EXT_MARGIN;
+
+  // Ensure target is also outside the house bounds
+  let goalX = tx;
+  let goalZ = tz;
+  if (goalX > minX && goalX < maxX && goalZ > minZ && goalZ < maxZ) {
+    const dL = goalX - minX;
+    const dR = maxX - goalX;
+    const dN = goalZ - minZ;
+    const dS = maxZ - goalZ;
+    const mm = Math.min(dL, dR, dN, dS);
+    if (mm === dL) goalX = minX;
+    else if (mm === dR) goalX = maxX;
+    else if (mm === dN) goalZ = minZ;
+    else goalZ = maxZ;
+  }
+
+  let steerX = goalX;
+  let steerZ = goalZ;
+
+  // Check if direct line cuts through house rectangle
+  if (segmentIntersectsAABB(monster.x, monster.z, goalX, goalZ, minX + 0.05, maxX - 0.05, minZ + 0.05, maxZ - 0.05)) {
+    let bestCorner = null;
+    let bestCost = Infinity;
+    for (let i = 0; i < EXTERIOR_CORNERS.length; i++) {
+      const c = EXTERIOR_CORNERS[i];
+      if (segmentIntersectsAABB(monster.x, monster.z, c.x, c.z, minX + 0.08, maxX - 0.08, minZ + 0.08, maxZ - 0.08)) {
+        continue;
+      }
+      const cost = Math.hypot(c.x - monster.x, c.z - monster.z) + Math.hypot(goalX - c.x, goalZ - c.z);
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestCorner = c;
+      }
+    }
+    if (bestCorner) {
+      steerX = bestCorner.x;
+      steerZ = bestCorner.z;
+    } else {
+      // Fallback: pick nearest corner directly
+      let near = EXTERIOR_CORNERS[0];
+      let nearD = Infinity;
+      for (let i = 0; i < EXTERIOR_CORNERS.length; i++) {
+        const c = EXTERIOR_CORNERS[i];
+        const d = Math.hypot(c.x - monster.x, c.z - monster.z);
+        if (d < nearD) { nearD = d; near = c; }
+      }
+      steerX = near.x;
+      steerZ = near.z;
+    }
+  }
+
+  const dx = steerX - monster.x;
+  const dz = steerZ - monster.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist > 0.05) {
+    const step = Math.min(dist, speed * dt);
+    monster.x += (dx / dist) * step;
+    monster.z += (dz / dist) * step;
+    monster.yaw = Math.atan2(dx, dz);
+    monster.walkPhase += dt * (speed * 2.2);
+  }
+
+  clampMonsterOutsideHouse(monster);
+  return Math.hypot(goalX - monster.x, goalZ - monster.z) < 0.25;
 }
 
 function collidesPlayerWithWorld(state, x, z, r, ignoreFurnitureId = -1) {
@@ -131,7 +275,6 @@ function collidesFurnitureWithWorld(state, x, z, w, d, selfId) {
   const minZ = z - hd;
   const maxZ = z + hd;
 
-  // Keep safely inside exterior house walls
   if (
     minX < HOUSE_MIN_X + 0.18 ||
     maxX > HOUSE_MAX_X - 0.18 ||
@@ -198,13 +341,155 @@ export function updateFurnitureBarricades(state) {
   }
 }
 
+// Compute escalating clock/metronome BPM based on phase, countdown, threat, low battery, and dawn progress.
+export function computeClockBpm(state) {
+  if (state.phase === PHASE_CHORES) {
+    return 52;
+  }
+  if (state.prepActive || state.phase === PHASE_PREP) {
+    const p = 1 - Math.max(0, Math.min(1, state.prepTimer / Math.max(1, state.prepDuration)));
+    return Math.round(85 + p * 65); // 85 -> 150 BPM across the 60s lockdown!
+  }
+  const player = state.players[state.localPlayerId];
+  const lowBatBonus = player && player.battery < 25 ? 16 : 0;
+  let activeKnocks = 0;
+  for (let i = 0; i < 7; i++) {
+    if (state.entryPoints[i].mimicPleaActive || state.entryPoints[i].monsterPressure > 0.35) activeKnocks++;
+  }
+  const knockBonus = Math.min(20, activeKnocks * 9);
+  const raw = 96 + state.threatLevel * 44 + state.nightProgress * 22 + knockBonus + lowBatBonus;
+  return Math.round(Math.min(192, raw));
+}
+
+// Fire urgent text message from Mum and launch the 60-second Lockdown Scavenge Phase
+export function triggerPhoneAlertAndStartPrep(state) {
+  state.phase = PHASE_PREP;
+  state.prepActive = true;
+  state.prepTimer = state.prepDuration;
+  state.phoneAlert.active = true;
+  state.phoneAlert.timer = 7.5;
+  state.phoneAlert.sender = 'MUM';
+  state.phoneAlert.text = "LOCK THE DOORS NOW. DON'T LET ANYONE IN. Whatever just rang the bell isn't human.";
+  state.clockBpm = computeClockBpm(state);
+  state.clockTempo = state.clockBpm / 60;
+  pushAudioEvent(state, AUDIO_PHONE_BUZZ, 0, 0.95, 1.0);
+  setStatusMessage(state, '60s LOCKDOWN: Grab supplies & lock down the house!', 4.2);
+}
+
+export function skipChoresPhase(state) {
+  if (state.phase !== PHASE_CHORES) return false;
+  triggerPhoneAlertAndStartPrep(state);
+  return true;
+}
+
 export function skipPrepPhase(state) {
-  if (!state.prepActive) return false;
+  if (!state.prepActive && state.phase !== PHASE_PREP) return false;
+  state.phase = PHASE_PLAYING;
   state.prepActive = false;
   state.prepTimer = 0;
   state.stormTime = 0;
-  setStatusMessage(state, `3:14 AM — Storm hits! Don't open the door.`, 3.8);
+  state.clockBpm = computeClockBpm(state);
+  state.clockTempo = state.clockBpm / 60;
+  setStatusMessage(state, "3:14 AM — Storm hits! Don't open the door.", 3.8);
   pushAudioEvent(state, AUDIO_THUNDER, 0, 0.88, 0.92);
+  return true;
+}
+
+export function collectPickup(state, player, pickupId) {
+  const p = state.pickups[pickupId];
+  if (!p || p.collected) return false;
+  p.collected = true;
+  const inv = state.inventory;
+  let msg = `Picked up ${p.label}`;
+
+  if (p.kind === PICKUP_BATTERY) {
+    player.battery = Math.min(100, player.battery + p.value);
+    inv.batteriesPicked++;
+    msg = `Batteries grabbed! Flashlight at ${Math.round(player.battery)}%`;
+  } else if (p.kind === PICKUP_HAMMER) {
+    inv.hasHammer = true;
+    inv.nails += p.value;
+    msg = `Hammer & Nails grabbed! (+${p.value} nails — can now board entries)`;
+  } else if (p.kind === PICKUP_PLANKS) {
+    inv.planks += p.value;
+    msg = `Boarding Planks grabbed! (Total: ${inv.planks})`;
+  } else if (p.kind === PICKUP_GUN) {
+    inv.hasGun = true;
+    inv.ammo += p.value;
+    msg = `Home-Defense Gun ready! (${inv.ammo} shells — press [X] or Right-Click)`;
+  } else if (p.kind === PICKUP_AMMO) {
+    inv.ammo += p.value;
+    msg = `Shells grabbed! (Ammo: ${inv.ammo})`;
+  }
+
+  pushAudioEvent(state, AUDIO_PICKUP, 0, 0.72, 1.0 + (p.kind * 0.06));
+  setStatusMessage(state, msg, 2.8);
+  return true;
+}
+
+export function fireGun(state) {
+  const inv = state.inventory;
+  const player = state.players[state.localPlayerId];
+  if (!inv.hasGun || inv.gunCooldown > 0) return false;
+  if (inv.ammo <= 0) {
+    inv.gunCooldown = 0.35;
+    pushAudioEvent(state, AUDIO_GUN_EMPTY, 0, 0.55, 1.0);
+    setStatusMessage(state, 'Click — out of shells!', 1.5);
+    return false;
+  }
+
+  inv.ammo--;
+  inv.gunCooldown = 0.75;
+  inv.gunFlashTimer = 0.14;
+  state.cameraShake = Math.max(state.cameraShake, 0.68);
+  player.sanity = Math.max(0, player.sanity - 6);
+  pushAudioEvent(state, AUDIO_GUNSHOT, 0, 1.0, 0.96);
+  pushNoisePing(state, player.x, player.z, 'gunshot');
+
+  // Check if player blasted a mimic peeking/attacking at the entry they're facing
+  const fx = -Math.sin(player.yaw);
+  const fz = -Math.cos(player.yaw);
+  let staggered = null;
+
+  for (let i = 0; i < state.monsters.length; i++) {
+    const m = state.monsters[i];
+    if (!m.active) continue;
+    const dx = m.x - player.x;
+    const dz = m.z - player.z;
+    const dist = Math.hypot(dx, dz);
+    const dot = (dx * fx + dz * fz) / (dist || 1);
+    const atLookedEntry = player.lookingAtEntryId >= 0 && m.peekingAtEntryId === player.lookingAtEntryId;
+    if (atLookedEntry || (dist < 11.5 && dot > 0.52 && (m.peekingAtEntryId >= 0 || m.aiState === MSTATE_ATTACKING || m.aiState === MSTATE_LURING))) {
+      staggered = m;
+      break;
+    }
+  }
+
+  if (staggered) {
+    const eid = staggered.peekingAtEntryId >= 0 ? staggered.peekingAtEntryId : staggered.targetEntryId;
+    if (eid >= 0 && state.entryPoints[eid]) {
+      const e = state.entryPoints[eid];
+      e.peepMonsterVisible = -1;
+      e.mimicPleaActive = false;
+      e.mimicPleaText = '';
+    }
+    staggered.peekingAtEntryId = -1;
+    staggered.staggerTimer = 3.5;
+    staggered.aiState = MSTATE_RETREATING;
+    staggered.stateTimer = 7.5;
+    state.tricksResisted++;
+    setStatusMessage(state, `BLASTED ${staggered.name}! It staggered back — noise attracted others!`, 3.0);
+  } else {
+    setStatusMessage(state, 'BANG! Missed — loud shot echoed outside!', 2.4);
+  }
+
+  // Noise attracts other active stalking monsters to shorten their wait
+  for (let i = 0; i < state.monsters.length; i++) {
+    const m = state.monsters[i];
+    if (m.active && m !== staggered && m.aiState === MSTATE_STALKING) {
+      m.stateTimer = Math.min(m.stateTimer, 1.8);
+    }
+  }
   return true;
 }
 
@@ -227,6 +512,55 @@ function findLookedAtEntry(state, player) {
     if (score > bestScore) {
       bestScore = score;
       bestId = e.id;
+    }
+  }
+  return bestId;
+}
+
+function findLookedAtChore(state, player) {
+  if (state.phase !== PHASE_CHORES) return -1;
+  const fx = -Math.sin(player.yaw);
+  const fz = -Math.cos(player.yaw);
+  let bestId = -1;
+  let bestScore = -999;
+
+  for (let i = 0; i < state.chores.length; i++) {
+    const c = state.chores[i];
+    if (c.completed) continue;
+    const dx = c.x - player.x;
+    const dz = c.z - player.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > CHORE_RANGE) continue;
+    const dot = (dx * fx + dz * fz) / (dist || 1);
+    if (dot < 0.25 && dist > 1.35) continue;
+    const score = dot * 1.5 - dist * 0.45;
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = c.id;
+    }
+  }
+  return bestId;
+}
+
+function findLookedAtPickup(state, player) {
+  const fx = -Math.sin(player.yaw);
+  const fz = -Math.cos(player.yaw);
+  let bestId = -1;
+  let bestScore = -999;
+
+  for (let i = 0; i < state.pickups.length; i++) {
+    const p = state.pickups[i];
+    if (p.collected) continue;
+    const dx = p.x - player.x;
+    const dz = p.z - player.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > PICKUP_RANGE) continue;
+    const dot = (dx * fx + dz * fz) / (dist || 1);
+    if (dot < 0.2 && dist > 1.15) continue;
+    const score = dot * 1.6 - dist * 0.45;
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = p.id;
     }
   }
   return bestId;
@@ -262,34 +596,49 @@ function getInteractDuration(entry) {
   return entry.locked ? 1.2 : 0.75;
 }
 
-export function getInteractPrompt(entry) {
+export function getInteractPrompt(entry, inv = null) {
   if (!entry) return '';
   if (entry.kind === ENTRY_BREAKER) {
     return entry.powerOn ? 'Breaker Online' : 'Hold [E] Restore Breaker';
   }
+  const canBoard = !inv || (inv.hasHammer && inv.planks > 0 && inv.nails > 0);
   if (entry.kind === ENTRY_WINDOW) {
     if (!entry.shuttersClosed) return `Hold [E] Close ${entry.label} Shutters`;
-    if (entry.boards < entry.maxBoards) return `Hold [E] Board Up (${entry.boards}/${entry.maxBoards})`;
-    if (entry.integrity < 95) return `Hold [E] Reinforce ${entry.label}`;
+    if (entry.boards < entry.maxBoards) {
+      return canBoard
+        ? `Hold [E] Board Up (${entry.boards}/${entry.maxBoards})`
+        : 'Need Hammer, Nails & Planks to board';
+    }
+    if (entry.integrity < 95) return canBoard ? `Hold [E] Reinforce ${entry.label}` : 'Need Hammer & Planks to reinforce';
     return entry.furnitureBarricaded ? `${entry.label} Barricaded` : `${entry.label} Secured`;
   }
   if (entry.kind === ENTRY_HATCH) {
     if (!entry.locked) return 'Hold [E] Latch Basement Hatch';
-    if (entry.boards < entry.maxBoards) return `Hold [E] Bar Hatch (${entry.boards}/${entry.maxBoards})`;
-    if (entry.integrity < 95) return 'Hold [E] Reinforce Hatch';
+    if (entry.boards < entry.maxBoards) {
+      return canBoard
+        ? `Hold [E] Bar Hatch (${entry.boards}/${entry.maxBoards})`
+        : 'Need Hammer, Nails & Planks to bar hatch';
+    }
+    if (entry.integrity < 95) return canBoard ? 'Hold [E] Reinforce Hatch' : 'Need Hammer & Planks to reinforce';
     return entry.furnitureBarricaded ? 'Basement Hatch Barricaded' : 'Basement Hatch Secured';
   }
   if (!entry.locked) return `Hold [E] Lock ${entry.label}`;
-  if (entry.boards < entry.maxBoards) return `Hold [E] Barricade ${entry.label} (${entry.boards}/${entry.maxBoards})`;
-  if (entry.integrity < 95) return `Hold [E] Reinforce ${entry.label}`;
+  if (entry.boards < entry.maxBoards) {
+    return canBoard
+      ? `Hold [E] Barricade ${entry.label} (${entry.boards}/${entry.maxBoards})`
+      : 'Need Hammer, Nails & Planks to board';
+  }
+  if (entry.integrity < 95) return canBoard ? `Hold [E] Reinforce ${entry.label}` : 'Need Hammer & Planks to reinforce';
   return entry.furnitureBarricaded ? `${entry.label} Barricaded` : `${entry.label} Secured`;
 }
 
 export function startNextNight(state) {
   const next = state.nightNumber + 1;
   resetForNight(state, next);
-  state.phase = PHASE_PLAYING;
-  setStatusMessage(state, `PREPARE THE HOUSE — Lock doors & drag furniture [G] before 3:14 AM!`, 4.0);
+  state.phase = PHASE_PREP;
+  state.prepActive = true;
+  state.prepTimer = state.prepDuration;
+  setStatusMessage(state, `NIGHT ${next} — 60s LOCKDOWN! Grab supplies & lock doors before 3:14 AM!`, 4.0);
   return state;
 }
 
@@ -333,6 +682,7 @@ export function attemptOpenEntry(state, entryId) {
     const mDef = MONSTER_DEFS[kind];
     entry.breached = true;
     entry.integrity = 0;
+    state.monsters[kind].breachedEntryId = entry.id;
     state.doorsOpenedUnsafe++;
     state.phase = PHASE_LOSE;
     state.breachEntryId = entry.id;
@@ -348,6 +698,15 @@ export function attemptOpenEntry(state, entryId) {
   entry.locked = false;
   setStatusMessage(state, `Nothing at ${entry.label}... cold rain pours in. Re-lock it!`, 2.8);
   return { breached: false };
+}
+
+function canUseBoardSupplies(state) {
+  return state.inventory.hasHammer && state.inventory.planks > 0 && state.inventory.nails > 0;
+}
+
+function consumeBoardSupply(state) {
+  state.inventory.planks = Math.max(0, state.inventory.planks - 1);
+  state.inventory.nails = Math.max(0, state.inventory.nails - 1);
 }
 
 function completeEntryInteraction(state, player, entry) {
@@ -376,12 +735,22 @@ function completeEntryInteraction(state, player, entry) {
       setStatusMessage(state, `${entry.label} shutters shut.`);
       pushAudioEvent(state, AUDIO_SHUTTER, pan, 0.85, 1.0);
     } else if (entry.boards < entry.maxBoards) {
+      if (!canUseBoardSupplies(state)) {
+        setStatusMessage(state, 'Need Hammer & Nails + Planks to board up!', 2.2);
+        return;
+      }
+      consumeBoardSupply(state);
       entry.boards++;
       entry.integrity = Math.min(100, entry.integrity + 18);
       entry.cracked = false;
       setStatusMessage(state, `${entry.label} boarded (${entry.boards}/${entry.maxBoards}).`);
       pushAudioEvent(state, AUDIO_BARRICADE, pan, 0.92, randRange(state.rng, 0.92, 1.08));
     } else if (entry.integrity < 100) {
+      if (!canUseBoardSupplies(state)) {
+        setStatusMessage(state, 'Need Hammer & Nails + Planks to reinforce!', 2.2);
+        return;
+      }
+      consumeBoardSupply(state);
       entry.integrity = 100;
       entry.cracked = false;
       setStatusMessage(state, `${entry.label} reinforced.`);
@@ -393,11 +762,21 @@ function completeEntryInteraction(state, player, entry) {
       setStatusMessage(state, `${entry.label} locked.`);
       pushAudioEvent(state, AUDIO_LOCK, pan, 0.88, 1.0);
     } else if (entry.boards < entry.maxBoards) {
+      if (!canUseBoardSupplies(state)) {
+        setStatusMessage(state, 'Need Hammer & Nails + Planks to barricade!', 2.2);
+        return;
+      }
+      consumeBoardSupply(state);
       entry.boards++;
       entry.integrity = Math.min(100, entry.integrity + 18);
       setStatusMessage(state, `${entry.label} barricaded (${entry.boards}/${entry.maxBoards}).`);
       pushAudioEvent(state, AUDIO_BARRICADE, pan, 0.92, randRange(state.rng, 0.9, 1.05));
     } else if (entry.integrity < 100) {
+      if (!canUseBoardSupplies(state)) {
+        setStatusMessage(state, 'Need Hammer & Nails + Planks to reinforce!', 2.2);
+        return;
+      }
+      consumeBoardSupply(state);
       entry.integrity = 100;
       setStatusMessage(state, `${entry.label} reinforced.`);
       pushAudioEvent(state, AUDIO_BARRICADE, pan, 0.8, 1.08);
@@ -429,16 +808,28 @@ function stepPlayer(state, player, input, dt) {
       player.flashlightOn = !player.flashlightOn;
       pushAudioEvent(state, AUDIO_LOCK, 0, 0.35, player.flashlightOn ? 1.45 : 1.1);
     } else {
-      setStatusMessage(state, 'Flashlight battery dead!', 1.5);
+      setStatusMessage(state, 'Flashlight battery dead! Grab batteries.', 1.8);
     }
   }
 
+  // Flashlight drains battery during play/prep (slower when power is on or during chores)
   if (player.flashlightOn) {
-    const drainRate = state.prepActive ? 0.15 : state.powerOn ? 0.5 : 1.25;
+    const drainRate = state.phase === PHASE_CHORES
+      ? 0.08
+      : state.prepActive
+        ? 0.25
+        : state.powerOn
+          ? 0.72
+          : 1.45;
     player.battery = Math.max(0, player.battery - drainRate * dt);
     if (player.battery <= 0) player.flashlightOn = false;
-  } else {
-    player.battery = Math.min(100, player.battery + (state.powerOn ? 3.5 : 1.4) * dt);
+  }
+
+  // Gun firing ([X] or Right-Click)
+  state.inventory.gunCooldown = Math.max(0, state.inventory.gunCooldown - dt);
+  state.inventory.gunFlashTimer = Math.max(0, state.inventory.gunFlashTimer - dt);
+  if (input.fireGunJustPressed && state.phase !== PHASE_CHORES) {
+    fireGun(state);
   }
 
   let moveF = 0;
@@ -527,10 +918,49 @@ function stepPlayer(state, player, input, dt) {
 
   player.roomName = findRoomName(player.x, player.z);
   player.sanity = state.powerOn && player.flashlightOn
-    ? Math.min(100, player.sanity + 1.0 * dt)
+    ? Math.min(100, player.sanity + 0.8 * dt)
     : !state.powerOn
       ? Math.max(0, player.sanity - 1.9 * dt)
       : player.sanity;
+
+  // Check nearby chores & pickups
+  player.lookingAtChoreId = findLookedAtChore(state, player);
+  player.lookingAtPickupId = findLookedAtPickup(state, player);
+
+  if (player.lookingAtPickupId >= 0 && input.interactJustPressed) {
+    collectPickup(state, player, player.lookingAtPickupId);
+    player.lookingAtPickupId = findLookedAtPickup(state, player);
+  }
+
+  if (state.phase === PHASE_CHORES && player.lookingAtChoreId >= 0) {
+    const chore = state.chores[player.lookingAtChoreId];
+    if (input.interact) {
+      player.interactHolding = true;
+      chore.progress = Math.min(1, chore.progress + dt / chore.duration);
+      player.choreHoldProgress = chore.progress;
+      if (chore.progress >= 1) {
+        chore.completed = true;
+        state.choresCompletedCount++;
+        player.choreHoldProgress = 0;
+        if (chore.key === 'delivery') {
+          state.deliveryAccepted = true;
+          setStatusMessage(state, 'Accepted late-night cardboard package from courier. Set it inside.', 3.2);
+        } else {
+          setStatusMessage(state, `Done: ${chore.label}`, 2.4);
+        }
+        pushAudioEvent(state, AUDIO_CHORE_DONE, 0, 0.72, 1.0);
+        if (state.choresCompletedCount >= state.choreTriggerThreshold) {
+          triggerPhoneAlertAndStartPrep(state);
+          return;
+        }
+      }
+      return;
+    } else {
+      player.choreHoldProgress = Math.max(0, player.choreHoldProgress - dt * 2.5);
+    }
+  } else {
+    player.choreHoldProgress = 0;
+  }
 
   const lookId = findLookedAtEntry(state, player);
   player.lookingAtEntryId = lookId;
@@ -538,7 +968,7 @@ function stepPlayer(state, player, input, dt) {
   if (lookId >= 0) {
     const entry = state.entryPoints[lookId];
 
-    if (input.openDoorJustPressed && (entry.kind === ENTRY_DOOR || entry.kind === ENTRY_WINDOW || entry.kind === ENTRY_HATCH)) {
+    if (state.phase !== PHASE_CHORES && input.openDoorJustPressed && (entry.kind === ENTRY_DOOR || entry.kind === ENTRY_WINDOW || entry.kind === ENTRY_HATCH)) {
       attemptOpenEntry(state, entry.id);
       return;
     }
@@ -557,18 +987,31 @@ function stepPlayer(state, player, input, dt) {
       }
     }
 
-    const needsAction =
+    const canBoard = canUseBoardSupplies(state);
+    const needsLockOrShutter =
       (entry.kind === ENTRY_BREAKER && !entry.powerOn) ||
-      (entry.kind === ENTRY_WINDOW && (!entry.shuttersClosed || entry.boards < entry.maxBoards || entry.integrity < 100)) ||
-      ((entry.kind === ENTRY_DOOR || entry.kind === ENTRY_HATCH) && (!entry.locked || entry.boards < entry.maxBoards || entry.integrity < 100));
+      (entry.kind === ENTRY_WINDOW && !entry.shuttersClosed) ||
+      ((entry.kind === ENTRY_DOOR || entry.kind === ENTRY_HATCH) && !entry.locked);
+    const needsBoardOrRepair =
+      entry.kind !== ENTRY_BREAKER &&
+      (entry.boards < entry.maxBoards || entry.integrity < 100);
+    const needsAction = needsLockOrShutter || needsBoardOrRepair;
 
     if (input.interact && needsAction) {
-      player.interactHolding = true;
-      const req = getInteractDuration(entry);
-      player.interactHoldProgress = Math.min(1, player.interactHoldProgress + dt / req);
-      if (player.interactHoldProgress >= 1) {
+      if (!needsLockOrShutter && needsBoardOrRepair && !canBoard) {
+        if (input.interactJustPressed) {
+          setStatusMessage(state, 'Need Hammer & Nails + Planks to board up!', 2.2);
+        }
+        player.interactHolding = false;
         player.interactHoldProgress = 0;
-        completeEntryInteraction(state, player, entry);
+      } else {
+        player.interactHolding = true;
+        const req = getInteractDuration(entry);
+        player.interactHoldProgress = Math.min(1, player.interactHoldProgress + dt / req);
+        if (player.interactHoldProgress >= 1) {
+          player.interactHoldProgress = 0;
+          completeEntryInteraction(state, player, entry);
+        }
       }
     } else {
       player.interactHolding = false;
@@ -600,22 +1043,14 @@ function chooseMonsterTargetEntry(state, monster) {
   return bestId;
 }
 
-function moveTowards(monster, tx, tz, speed, dt) {
-  const dx = tx - monster.x;
-  const dz = tz - monster.z;
-  const dist = Math.hypot(dx, dz);
-  if (dist < 0.08) return true;
-  const step = Math.min(dist, speed * dt);
-  monster.x += (dx / dist) * step;
-  monster.z += (dz / dist) * step;
-  monster.yaw = Math.atan2(dx, dz);
-  monster.walkPhase += dt * (speed * 2.2);
-  return dist - step < 0.15;
-}
-
 function stepMonster(state, monster, dt) {
-  if (!monster.active || state.prepActive) return;
+  if (!monster.active || state.prepActive || state.phase === PHASE_CHORES || state.phase === PHASE_PREP) return;
 
+  clampMonsterOutsideHouse(monster);
+
+  if (monster.staggerTimer > 0) {
+    monster.staggerTimer = Math.max(0, monster.staggerTimer - dt);
+  }
   if (monster.scareOverrideTimer > 0) {
     monster.scareOverrideTimer = Math.max(0, monster.scareOverrideTimer - dt);
   }
@@ -632,7 +1067,7 @@ function stepMonster(state, monster, dt) {
 
   const player = state.players[state.localPlayerId];
   const baseSpeed = monster.kind === MONSTER_ANTLERED ? 2.55 : monster.kind === MONSTER_SHADOW ? 2.85 : 2.1;
-  const speed = baseSpeed + monster.aggression * 1.35;
+  const speed = (baseSpeed + monster.aggression * 1.35) * (monster.staggerTimer > 0 ? 0.55 : 1.0);
 
   for (let i = 0; i < 7; i++) {
     if (state.entryPoints[i].peepMonsterVisible === monster.kind && monster.peekingAtEntryId !== i) {
@@ -649,13 +1084,13 @@ function stepMonster(state, monster, dt) {
     case MSTATE_STALKING: {
       monster.peekingAtEntryId = -1;
       const wp = YARD_WAYPOINTS[monster.waypointIdx % YARD_WAYPOINTS.length];
-      if (moveTowards(monster, wp.x, wp.z, speed, dt)) {
+      if (moveTowardsOutsideHouse(monster, wp.x, wp.z, speed, dt)) {
         monster.waypointIdx = (monster.waypointIdx + 1 + Math.floor(nextRandom(state.rng) * 2)) % YARD_WAYPOINTS.length;
       }
       if (monster.stateTimer <= 0) {
         monster.targetEntryId = chooseMonsterTargetEntry(state, monster);
         monster.aiState = MSTATE_APPROACHING;
-        monster.stateTimer = randRange(state.rng, 7, 12);
+        monster.stateTimer = randRange(state.rng, 8, 14);
       }
       break;
     }
@@ -667,7 +1102,7 @@ function stepMonster(state, monster, dt) {
         monster.stateTimer = 3.5;
         break;
       }
-      const reached = moveTowards(monster, entry.outsideX, entry.outsideZ, speed * 1.15, dt);
+      const reached = moveTowardsOutsideHouse(monster, entry.outsideX, entry.outsideZ, speed * 1.15, dt);
       if (reached) {
         const def = MONSTER_DEFS[monster.kind];
         const plea = def.pleas[monster.lurePleaIndex % def.pleas.length];
@@ -738,7 +1173,6 @@ function stepMonster(state, monster, dt) {
         entry.rattleTimer = 0.55;
         pushNoisePing(state, entry.x, entry.z, 'attack');
 
-        // Shake any furniture piece barricading this entry point!
         if (entry.furnitureBarricaded) {
           for (let fi = 0; fi < state.furniture.length; fi++) {
             if (state.furniture[fi].barricadingEntryId === entry.id) {
@@ -780,6 +1214,7 @@ function stepMonster(state, monster, dt) {
 
         if (entry.integrity <= 0) {
           entry.breached = true;
+          monster.breachedEntryId = entry.id;
           state.phase = PHASE_LOSE;
           state.breachEntryId = entry.id;
           state.breachMonsterKind = monster.kind;
@@ -807,7 +1242,7 @@ function stepMonster(state, monster, dt) {
     case MSTATE_RETREATING: {
       monster.peekingAtEntryId = -1;
       const wp = YARD_WAYPOINTS[monster.waypointIdx % YARD_WAYPOINTS.length];
-      moveTowards(monster, wp.x, wp.z, speed * 1.2, dt);
+      moveTowardsOutsideHouse(monster, wp.x, wp.z, speed * (monster.staggerTimer > 0 ? 2.1 : 1.2), dt);
       if (monster.stateTimer <= 0) {
         monster.aiState = MSTATE_STALKING;
         monster.stateTimer = randRange(state.rng, 4.2, 8.2);
@@ -818,6 +1253,8 @@ function stepMonster(state, monster, dt) {
     default:
       monster.aiState = MSTATE_STALKING;
   }
+
+  clampMonsterOutsideHouse(monster);
 }
 
 export function stepSimulation(state, input, dt) {
@@ -825,6 +1262,10 @@ export function stepSimulation(state, input, dt) {
   if (state.statusMessageTimer > 0) {
     state.statusMessageTimer = Math.max(0, state.statusMessageTimer - dt);
     if (state.statusMessageTimer === 0) state.statusMessage = '';
+  }
+  if (state.phoneAlert.active && state.phoneAlert.timer > 0) {
+    state.phoneAlert.timer = Math.max(0, state.phoneAlert.timer - dt);
+    if (state.phoneAlert.timer === 0) state.phoneAlert.active = false;
   }
 
   // Decay acoustic noise pings & furniture shake timers
@@ -844,7 +1285,7 @@ export function stepSimulation(state, input, dt) {
     return;
   }
 
-  if (state.phase !== PHASE_PLAYING) {
+  if (state.phase !== PHASE_PLAYING && state.phase !== PHASE_CHORES && state.phase !== PHASE_PREP) {
     state.simTime += dt;
     state.nextLightningTimer -= dt;
     state.lightningFlash = Math.max(0, state.lightningFlash - dt * 3.4);
@@ -858,19 +1299,21 @@ export function stepSimulation(state, input, dt) {
   state.simTime += dt;
   state.tickCount++;
 
-  // Handle Planning / Prep Phase (3:00 AM -> 3:14 AM)
-  if (state.prepActive) {
+  // 1) Pre-Stage Mum's Chores Phase
+  if (state.phase === PHASE_CHORES) {
     if (input.skipPrepJustPressed) {
-      skipPrepPhase(state);
-    } else {
-      state.prepTimer = Math.max(0, state.prepTimer - dt);
-      if (state.prepTimer <= 0) {
-        skipPrepPhase(state);
-      }
+      triggerPhoneAlertAndStartPrep(state);
+      return;
     }
-    state.lampFlicker = 0.96 + 0.04 * Math.sin(state.simTime * 5.0);
-    state.threatLevel = 0.08;
-    state.clockTempo = 0.85;
+    state.choreTextTimer = Math.max(0, state.choreTextTimer - dt);
+    if (state.choreTextTimer <= 0) {
+      triggerPhoneAlertAndStartPrep(state);
+      return;
+    }
+    state.lampFlicker = 0.98 + 0.02 * Math.sin(state.simTime * 4.0);
+    state.threatLevel = 0.02;
+    state.clockBpm = computeClockBpm(state);
+    state.clockTempo = state.clockBpm / 60;
     for (let i = 0; i < state.players.length; i++) {
       if (state.players[i].active && i === state.localPlayerId) {
         stepPlayer(state, state.players[i], input, dt);
@@ -879,6 +1322,29 @@ export function stepSimulation(state, input, dt) {
     return;
   }
 
+  // 2) 60-Second Lockdown Scavenge & Prep Phase (3:00 AM -> 3:14 AM)
+  if (state.prepActive || state.phase === PHASE_PREP) {
+    if (input.skipPrepJustPressed) {
+      skipPrepPhase(state);
+    } else {
+      state.prepTimer = Math.max(0, state.prepTimer - dt);
+      if (state.prepTimer <= 0) {
+        skipPrepPhase(state);
+      }
+    }
+    state.lampFlicker = 0.95 + 0.05 * Math.sin(state.simTime * 6.0);
+    state.threatLevel = 0.14 + (1 - state.prepTimer / Math.max(1, state.prepDuration)) * 0.25;
+    state.clockBpm = computeClockBpm(state);
+    state.clockTempo = state.clockBpm / 60;
+    for (let i = 0; i < state.players.length; i++) {
+      if (state.players[i].active && i === state.localPlayerId) {
+        stepPlayer(state, state.players[i], input, dt);
+      }
+    }
+    return;
+  }
+
+  // 3) Active Storm Survival Night (3:14 AM -> 6:00 AM)
   state.stormTime += dt;
   state.nightProgress = Math.min(1, state.stormTime / NIGHT_DURATION_SECONDS);
 
@@ -965,7 +1431,8 @@ export function stepSimulation(state, input, dt) {
     1,
     0.18 + (state.nightNumber - 1) * 0.08 + state.nightProgress * 0.4 + maxPressure * 0.32 + (state.powerOn ? 0 : 0.16)
   );
-  state.clockTempo = 1.0 + state.threatLevel * 0.75;
+  state.clockBpm = computeClockBpm(state);
+  state.clockTempo = state.clockBpm / 60;
 
   for (let i = 0; i < state.players.length; i++) {
     const p = state.players[i];

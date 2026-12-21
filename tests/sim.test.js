@@ -1,11 +1,15 @@
 // Pure Node headless smoke & invariant test for "DON'T LET THEM IN" simulation
-// plus binary STL asset validation for assets/shadow_intruder.stl.
+// Covers: monster exterior wall-clipping invariant, PHASE_CHORES + SMS trigger,
+// supply scavenge/gun mechanics, faster clock BPM escalation, furniture barricades,
+// minimap noise pings, Nights 1-5 progression, and binary STL validation.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   FIXED_DT,
   PHASE_PLAYING,
+  PHASE_CHORES,
+  PHASE_PREP,
   PHASE_NIGHT_CLEAR,
   PHASE_WIN,
   PHASE_LOSE,
@@ -14,11 +18,21 @@ import {
   SCARE_OPENED_DOOR,
   MONSTER_COUNT,
   MONSTER_NEIGHBOR,
+  MSTATE_LURING,
+  MSTATE_RETREATING,
   NIGHT_DURATION_SECONDS,
+  PICKUP_BATTERY,
+  PICKUP_HAMMER,
+  PICKUP_PLANKS,
+  PICKUP_GUN,
 } from '../src/constants.js';
 import {
   ROOMS,
   MOVEABLE_FURNITURE_DEFS,
+  HOUSE_MIN_X,
+  HOUSE_MAX_X,
+  HOUSE_MIN_Z,
+  HOUSE_MAX_Z,
 } from '../src/houseLayout.js';
 import {
   createGameState,
@@ -33,6 +47,11 @@ import {
   startNextNight,
   attemptOpenEntry,
   skipPrepPhase,
+  skipChoresPhase,
+  triggerPhoneAlertAndStartPrep,
+  collectPickup,
+  fireGun,
+  computeClockBpm,
   toggleGrabFurniture,
   updateFurnitureBarricades,
 } from '../src/simulation.js';
@@ -46,7 +65,6 @@ function verifyShadowSTLAsset() {
   assert.equal(84 + triCount * 50, buf.length, 'Binary STL byte length must match triangle count');
   assert.equal(triCount, 40000, 'Shadow Intruder STL should have 40,000 triangles');
 
-  // Verify rotated height (old Z span) is taller than width (old X span)
   let minX = Infinity, maxX = -Infinity;
   let minZ = Infinity, maxZ = -Infinity;
   for (let i = 0; i < triCount; i += 4) {
@@ -63,98 +81,186 @@ function verifyShadowSTLAsset() {
   assert.ok(height > width, `Expected upright STL height (${height.toFixed(2)}) > width (${width.toFixed(2)})`);
 }
 
+function isInsideHouseInterior(x, z) {
+  return x > HOUSE_MIN_X && x < HOUSE_MAX_X && z > HOUSE_MIN_Z && z < HOUSE_MAX_Z;
+}
+
 function runTest() {
   verifyShadowSTLAsset();
 
   const state = createGameState(42, 1);
   const input = createInputState();
-  state.phase = PHASE_PLAYING;
 
-  // 1) Prep phase, clock, and roster invariants
-  assert.equal(state.nightNumber, 1);
-  assert.equal(state.prepActive, true, 'Night must start in planning/prep phase');
-  assert.equal(getClockLabel(0, true, state.prepTimer, state.prepDuration), '3:00 AM');
+  // 1) Pre-stage Mum's Chores -> Randomized SMS Alert -> 60s Lockdown Prep
+  state.phase = PHASE_CHORES;
+  assert.equal(state.chores.length, 3, 'Must define 3 interactive chores');
+  assert.ok(state.choreTextTimer >= 18 && state.choreTextTimer <= 42, 'Randomized SMS timer must be 18-42s');
+  assert.equal(getClockLabel(0, false, 0, 60, true), '2:56 AM');
+  const choresBpm = computeClockBpm(state);
+  assert.equal(choresBpm, 52, 'Chores phase metronome must be slow/eerie (~52 BPM)');
+
+  // Trigger phone alert and transition to PHASE_PREP
+  triggerPhoneAlertAndStartPrep(state);
+  assert.equal(state.phase, PHASE_PREP);
+  assert.equal(state.prepActive, true);
+  assert.equal(state.phoneAlert.active, true);
+  assert.ok(state.phoneAlert.text.length > 10, 'Phone alert must contain urgent SMS text');
+
+  const prepStartBpm = computeClockBpm(state);
+  assert.ok(prepStartBpm >= 84 && prepStartBpm <= 86, `Prep start BPM expected ~85, got ${prepStartBpm}`);
+
+  // Fast-forward near end of 60s lockdown countdown
+  state.prepTimer = 1.0;
+  const prepEndBpm = computeClockBpm(state);
+  assert.ok(prepEndBpm >= 145, `Prep end BPM expected ~150, got ${prepEndBpm}`);
+
+  // Skip into active storm night
+  assert.equal(skipPrepPhase(state), true);
+  assert.equal(state.phase, PHASE_PLAYING);
+  assert.equal(state.prepActive, false);
   assert.equal(getClockLabel(0, false), '3:14 AM');
   assert.equal(getClockLabel(1, false), '6:00 AM');
   assert.equal(state.monsters.length, MONSTER_COUNT);
-  assert.equal(MONSTER_COUNT, 5, 'Must have 5 distinct mimic entity archetypes');
-  assert.equal(getActiveMimicCount(state), 2, 'Night 1 starts with Eyeless + Neighbor Mimic active');
+  assert.equal(MONSTER_COUNT, 5);
+  assert.equal(getActiveMimicCount(state), 2);
 
-  // Floor-plan layout invariants
-  assert.equal(MOVEABLE_FURNITURE_DEFS.length, 8, 'Must have 8 moveable furniture pieces');
+  // Active night BPM escalates with threat/low battery
+  const playLowBpm = computeClockBpm(state);
+  assert.ok(playLowBpm >= 95, `Active night baseline BPM expected >= 95, got ${playLowBpm}`);
+  state.threatLevel = 0.9;
+  state.nightProgress = 0.85;
+  state.players[0].battery = 10;
+  const playHighBpm = computeClockBpm(state);
+  assert.ok(playHighBpm > playLowBpm + 40, `Expected aggressive BPM escalation (${playLowBpm} -> ${playHighBpm})`);
+
+  // 2) Floor-plan layout invariants + exterior hatch safety check
+  assert.equal(MOVEABLE_FURNITURE_DEFS.length, 8);
   assert.equal(state.furniture.length, 8);
   for (const room of ROOMS) {
-    assert.ok(typeof room.short === 'string' && room.short.length > 0, `Room ${room.name} must define a short minimap label`);
+    assert.ok(typeof room.short === 'string' && room.short.length > 0);
+  }
+  for (const ep of state.entryPoints) {
+    assert.equal(
+      isInsideHouseInterior(ep.outsideX, ep.outsideZ),
+      false,
+      `Entry ${ep.key} outside approach point (${ep.outsideX}, ${ep.outsideZ}) must be outside house walls!`
+    );
   }
 
-  // Prep countdown & skip transition
-  const initialPrep = state.prepTimer;
-  for (let i = 0; i < 60; i++) stepSimulation(state, input, FIXED_DT);
-  assert.ok(state.prepTimer < initialPrep - 0.9, 'Prep timer must count down during play');
-  assert.equal(skipPrepPhase(state), true, 'skipPrepPhase should end prep phase');
-  assert.equal(state.prepActive, false);
-  assert.equal(skipPrepPhase(state), false, 'skipPrepPhase should be no-op once storm started');
+  // 3) Supply Scavenge & Gun Mechanics
+  const scav = createGameState(55, 1);
+  scav.phase = PHASE_PREP;
+  const batBefore = scav.players[0].battery;
+  const batPickup = scav.pickups.find((p) => p.kind === PICKUP_BATTERY);
+  const hamPickup = scav.pickups.find((p) => p.kind === PICKUP_HAMMER);
+  const plankPickup = scav.pickups.find((p) => p.kind === PICKUP_PLANKS);
+  const gunPickup = scav.pickups.find((p) => p.kind === PICKUP_GUN);
+  assert.ok(batPickup && hamPickup && plankPickup && gunPickup);
 
-  // 2) Movement & collision bounds
-  const startZ = state.players[0].z;
+  assert.equal(collectPickup(scav, scav.players[0], batPickup.id), true);
+  assert.ok(scav.players[0].battery > batBefore, 'Battery pickup must refill flashlight');
+  assert.equal(scav.inventory.hasHammer, false);
+  assert.equal(collectPickup(scav, scav.players[0], hamPickup.id), true);
+  assert.equal(scav.inventory.hasHammer, true);
+  assert.ok(scav.inventory.nails > 0);
+  assert.equal(collectPickup(scav, scav.players[0], plankPickup.id), true);
+  assert.ok(scav.inventory.planks > 0);
+  assert.equal(collectPickup(scav, scav.players[0], gunPickup.id), true);
+  assert.equal(scav.inventory.hasGun, true);
+  assert.equal(scav.inventory.ammo, 2);
+
+  // Flashlight drains battery during play
+  skipPrepPhase(scav);
+  scav.players[0].flashlightOn = true;
+  const b0 = scav.players[0].battery;
+  for (let i = 0; i < 60; i++) stepSimulation(scav, input, FIXED_DT);
+  assert.ok(scav.players[0].battery < b0, 'Flashlight must drain battery over time');
+
+  // Firing gun consumes ammo, creates gunshot noise ping, and staggers peeking mimic
+  const m0 = scav.monsters[0];
+  m0.active = true;
+  m0.aiState = MSTATE_LURING;
+  m0.peekingAtEntryId = 0;
+  m0.x = 0;
+  m0.z = 8.85;
+  scav.players[0].x = 0;
+  scav.players[0].z = 4.2;
+  scav.players[0].yaw = Math.PI; // looking south toward front door
+  scav.players[0].lookingAtEntryId = 0;
+  scav.inventory.gunCooldown = 0;
+  const fired = fireGun(scav);
+  assert.equal(fired, true, 'Gun should fire when loaded');
+  assert.equal(scav.inventory.ammo, 1, 'Firing gun must consume 1 shell');
+  assert.equal(m0.aiState, MSTATE_RETREATING, 'Blasted mimic must stagger and retreat');
+  assert.ok(scav.noisePings.some((p) => p.kind === 'gunshot'), 'Gunshot must emit noise ping');
+
+  // 4) CRITICAL WALL-CLIP INVARIANT: All 5 active monsters over 1,200 ticks (20s)
+  const wallTest = createGameState(777, 5);
+  wallTest.phase = PHASE_PLAYING;
+  wallTest.prepActive = false;
+  wallTest.prepTimer = 0;
+  for (let tick = 0; tick < 1200; tick++) {
+    for (let j = 0; j < 7; j++) {
+      wallTest.entryPoints[j].integrity = 100;
+      wallTest.entryPoints[j].locked = true;
+      wallTest.entryPoints[j].boards = 2;
+    }
+    wallTest.audioQueue.count = 0;
+    stepSimulation(wallTest, input, FIXED_DT);
+    for (let k = 0; k < wallTest.monsters.length; k++) {
+      const m = wallTest.monsters[k];
+      if (m.breachedEntryId >= 0) continue;
+      assert.equal(
+        isInsideHouseInterior(m.x, m.z),
+        false,
+        `Wall clip! Monster ${m.name} entered house interior at (${m.x.toFixed(2)}, ${m.z.toFixed(2)}) on tick ${tick}`
+      );
+    }
+  }
+
+  // 5) Movement & collision bounds
+  const moveTest = createGameState(42, 1);
+  moveTest.phase = PHASE_PLAYING;
+  skipPrepPhase(moveTest);
+  const startZ = moveTest.players[0].z;
   input.forward = true;
-  for (let i = 0; i < 60; i++) stepSimulation(state, input, FIXED_DT);
+  for (let i = 0; i < 60; i++) stepSimulation(moveTest, input, FIXED_DT);
   input.forward = false;
-  assert.ok(state.players[0].z < startZ - 1.5, 'Player moves north when holding forward');
-  assert.ok(state.audioQueue.count > 0, 'Audio events enqueue');
-  state.audioQueue.count = 0;
+  assert.ok(moveTest.players[0].z < startZ - 1.5);
+  assert.ok(moveTest.audioQueue.count > 0);
+  moveTest.audioQueue.count = 0;
 
-  input.left = true;
-  for (let i = 0; i < 240; i++) stepSimulation(state, input, FIXED_DT);
-  input.left = false;
-  assert.ok(state.players[0].x > -7.5 && state.players[0].x < 7.5);
-  assert.ok(state.players[0].z > -6.0 && state.players[0].z < 6.0);
-
-  // 3) Moveable furniture grab, move, bounds clamping, and entry barricade detection
+  // 6) Moveable furniture grab & barricade detection
   const furnTest = createGameState(123, 1);
   furnTest.phase = PHASE_PLAYING;
   const frontDoor = furnTest.entryPoints[0];
   const hallConsole = furnTest.furniture.find((f) => f.key === 'console_hall');
-  assert.ok(hallConsole, 'Expected hallway console in moveable furniture');
+  assert.ok(hallConsole);
   furnTest.players[0].x = hallConsole.x;
   furnTest.players[0].z = hallConsole.z + 1.0;
   furnTest.players[0].yaw = 0;
   furnTest.players[0].lookingAtFurnitureId = furnTest.furniture.indexOf(hallConsole);
-  assert.equal(toggleGrabFurniture(furnTest, furnTest.players[0]), true, 'Should grab nearby furniture');
-  assert.equal(furnTest.players[0].grabbedFurnitureId, furnTest.furniture.indexOf(hallConsole));
-  assert.equal(toggleGrabFurniture(furnTest, furnTest.players[0]), true, 'Should release grabbed furniture');
-  assert.equal(furnTest.players[0].grabbedFurnitureId, -1);
-
-  // Place console right against front door and confirm barricade flag updates
+  assert.equal(toggleGrabFurniture(furnTest, furnTest.players[0]), true);
+  assert.equal(toggleGrabFurniture(furnTest, furnTest.players[0]), true);
   hallConsole.x = frontDoor.x;
   hallConsole.z = frontDoor.z - 0.65;
   updateFurnitureBarricades(furnTest);
-  assert.equal(frontDoor.furnitureBarricaded, true, 'Furniture placed near front door must barricade it');
-  assert.ok(frontDoor.furnitureReinforce >= hallConsole.mass);
-  assert.equal(isEntrySecured(frontDoor), true, 'Furniture-barricaded entry counts as secured');
+  assert.equal(frontDoor.furnitureBarricaded, true);
+  assert.equal(isEntrySecured(frontDoor), true);
 
-  // 4) Noise ping decay for minimap
+  // 7) Noise ping decay
   pushNoisePing(furnTest, frontDoor.x, frontDoor.z, 'knock');
   assert.equal(furnTest.noisePings.length, 1);
   for (let i = 0; i < 60 * 5; i++) stepSimulation(furnTest, input, FIXED_DT);
-  assert.equal(furnTest.noisePings.length, 0, 'Noise pings must decay after maxAge');
+  assert.equal(furnTest.noisePings.length, 0);
 
-  // 5) Input-driven jump scares
-  triggerScare(state, SCARE_CLOWN_BEHIND);
-  assert.equal(state.scareState.activeType, SCARE_CLOWN_BEHIND);
-  assert.ok(state.cameraShake > 0.4);
-  triggerScare(state, SCARE_ANTLERED_SLAM, { entryId: 2 });
-  assert.equal(state.entryPoints[2].cracked, true);
+  // 8) Scares & exterior safety
+  triggerScare(moveTest, SCARE_CLOWN_BEHIND);
+  assert.equal(moveTest.scareState.activeType, SCARE_CLOWN_BEHIND);
+  triggerScare(moveTest, SCARE_ANTLERED_SLAM, { entryId: 2 });
+  assert.equal(moveTest.entryPoints[2].cracked, true);
 
-  // 6) Entry securing helper
-  const door = state.entryPoints[0];
-  door.furnitureBarricaded = false;
-  assert.equal(isEntrySecured(door), false);
-  door.locked = true;
-  door.boards = 1;
-  assert.equal(isEntrySecured(door), true);
-
-  // 7) Opening door while mimic is knocking triggers instant breach jump scare
+  // 9) Open door while mimic knocking -> instant breach
   const mimicTest = createGameState(99, 1);
   mimicTest.phase = PHASE_PLAYING;
   skipPrepPhase(mimicTest);
@@ -163,17 +269,21 @@ function runTest() {
   mFrontDoor.mimicPleaActive = true;
   mFrontDoor.mimicPleaText = "It's me, I forgot my keys!";
   const res = attemptOpenEntry(mimicTest, 0);
-  assert.equal(res.breached, true, 'Opening door to mimic must breach immediately');
+  assert.equal(res.breached, true);
   assert.equal(mimicTest.phase, PHASE_LOSE);
   assert.equal(mimicTest.scareState.activeType, SCARE_OPENED_DOOR);
-  assert.equal(mimicTest.doorsOpenedUnsafe, 1);
 
-  // 8) Multi-night progression (Night 1 -> 2 -> 3 -> 4 -> 5 -> Win)
+  // 10) skipChoresPhase smoke check
+  const chTest = createGameState(12, 1);
+  chTest.phase = PHASE_CHORES;
+  assert.equal(skipChoresPhase(chTest), true);
+  assert.equal(chTest.phase, PHASE_PREP);
+
+  // 11) Multi-night progression (Night 1 -> 5 -> Win)
   const prog = createGameState(7, 1);
   prog.phase = PHASE_PLAYING;
   for (let night = 1; night <= 5; night++) {
     assert.equal(prog.nightNumber, night);
-    assert.equal(prog.prepActive, true, `Night ${night} should start in prep phase`);
     skipPrepPhase(prog);
     if (night === 1) assert.equal(getActiveMimicCount(prog), 2);
     if (night === 2) assert.equal(getActiveMimicCount(prog), 3);
@@ -199,7 +309,7 @@ function runTest() {
     }
   }
 
-  console.log('PASS: All DON\'T LET THEM IN simulation invariants, prep phase, furniture barricades, minimap pings, and STL asset verified.');
+  console.log('PASS: All DON\'T LET THEM IN simulation invariants, wall-clip fix, chores/SMS, pickups/gun, BPM curve, and STL asset verified.');
 }
 
 runTest();

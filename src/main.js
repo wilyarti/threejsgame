@@ -6,6 +6,8 @@ import {
   MAX_FRAME_DT,
   PHASE_TITLE,
   PHASE_PLAYING,
+  PHASE_CHORES,
+  PHASE_PREP,
   PHASE_NIGHT_CLEAR,
   PHASE_WIN,
   PHASE_LOSE,
@@ -20,7 +22,13 @@ import {
   isEntrySecured,
   getActiveMimicCount,
 } from './state.js';
-import { stepSimulation, getInteractPrompt, startNextNight, skipPrepPhase } from './simulation.js';
+import {
+  stepSimulation,
+  getInteractPrompt,
+  startNextNight,
+  skipChoresPhase,
+  skipPrepPhase,
+} from './simulation.js';
 import { createRendererContext, renderScene } from './renderer.js';
 import { renderFloorPlanMinimap } from './minimap.js';
 import { createAudioEngine, unlockAudio, updateAudio } from './audio.js';
@@ -30,9 +38,19 @@ import { createNetAdapter } from './netAdapter.js';
 const canvas = document.getElementById('game-canvas');
 const minimapCanvas = document.getElementById('minimap-canvas');
 const minimapPanel = document.getElementById('minimap-panel');
+const choresPanel = document.getElementById('chores-panel');
+const choresList = document.getElementById('chores-list');
+const btnSkipChores = document.getElementById('btn-skip-chores');
+const phoneAlert = document.getElementById('phone-alert');
+const phoneSender = document.getElementById('phone-sender');
+const phoneText = document.getElementById('phone-text');
 const prepBanner = document.getElementById('prep-banner');
 const prepText = document.getElementById('prep-text');
 const btnSkipPrep = document.getElementById('btn-skip-prep');
+const invBattery = document.getElementById('inv-battery');
+const invHammer = document.getElementById('inv-hammer');
+const invPlanks = document.getElementById('inv-planks');
+const invGun = document.getElementById('inv-gun');
 const titleOverlay = document.getElementById('title-overlay');
 const nightOverlay = document.getElementById('night-overlay');
 const nightClearTitle = document.getElementById('night-clear-title');
@@ -88,9 +106,17 @@ function lockPointerSafe() {
 function startGame(nightNumber = 1) {
   unlockAudio(audio);
   resetForNight(state, nightNumber);
-  state.phase = PHASE_PLAYING;
-  state.statusMessage = `NIGHT ${nightNumber} — 3:00 AM. Prep the house before 3:14 AM.`;
-  state.statusMessageTimer = 3.8;
+  if (nightNumber === 1) {
+    state.phase = PHASE_CHORES;
+    state.statusMessage = 'Finish Mum’s chores before bed. [Hold E]';
+    state.statusMessageTimer = 4.0;
+  } else {
+    state.phase = PHASE_PREP;
+    state.prepActive = true;
+    state.prepTimer = state.prepDuration;
+    state.statusMessage = `NIGHT ${nightNumber} — 60s LOCKDOWN! Scavenge & lock down!`;
+    state.statusMessageTimer = 4.0;
+  }
   titleOverlay.classList.add('hidden');
   nightOverlay.classList.add('hidden');
   endOverlay.classList.add('hidden');
@@ -132,6 +158,7 @@ btnNextNight.addEventListener('click', advanceNight);
 btnEndless.addEventListener('click', advanceNight);
 btnRestart.addEventListener('click', () => startGame(1));
 btnMap.addEventListener('click', toggleMinimap);
+btnSkipChores.addEventListener('click', () => skipChoresPhase(state));
 btnSkipPrep.addEventListener('click', () => skipPrepPhase(state));
 btnMute.addEventListener('click', toggleMute);
 btnPhoto.addEventListener('click', togglePhotosensitive);
@@ -165,11 +192,18 @@ function updateHUD() {
     return;
   }
 
+  const isInWorld = state.phase === PHASE_PLAYING || state.phase === PHASE_CHORES || state.phase === PHASE_PREP;
   const player = state.players[state.localPlayerId];
   nightBadgeEl.textContent = state.nightNumber > state.maxStoryNights
     ? `ENDLESS NIGHT ${state.nightNumber}`
     : `NIGHT ${state.nightNumber} / ${state.maxStoryNights}`;
-  clockEl.textContent = getClockLabel(state.nightProgress, state.prepActive, state.prepTimer, state.prepDuration);
+  clockEl.textContent = getClockLabel(
+    state.nightProgress,
+    state.prepActive || state.phase === PHASE_PREP,
+    state.prepTimer,
+    state.prepDuration,
+    state.phase === PHASE_CHORES
+  );
   roomEl.textContent = player.roomName;
   integrityEl.textContent = `${Math.round(state.houseIntegrity)}%`;
   mimicsEl.textContent = `${getActiveMimicCount(state)}/5`;
@@ -180,6 +214,17 @@ function updateHUD() {
   }
   securedEl.textContent = `${securedCount}/7`;
 
+  // Inventory pills
+  const inv = state.inventory;
+  invBattery.textContent = `🔋 ${Math.round(player.battery)}%`;
+  invBattery.className = player.battery > 20 ? 'inv-pill' : 'inv-pill inv-missing';
+  invHammer.textContent = inv.hasHammer ? `🔨 ${inv.nails} nails` : '🔨 —';
+  invHammer.className = inv.hasHammer ? 'inv-pill' : 'inv-pill inv-missing';
+  invPlanks.textContent = `🪵 ${inv.planks}`;
+  invPlanks.className = inv.planks > 0 ? 'inv-pill' : 'inv-pill inv-missing';
+  invGun.textContent = inv.hasGun ? `🔫 ${inv.ammo} [X]` : '🔫 —';
+  invGun.className = inv.hasGun ? 'inv-pill' : 'inv-pill inv-missing';
+
   batteryBar.style.width = `${Math.round(player.battery)}%`;
   staminaBar.style.width = `${Math.round(player.stamina)}%`;
   sanityBar.style.width = `${Math.round(player.sanity)}%`;
@@ -188,8 +233,28 @@ function updateHUD() {
   powerBadge.textContent = state.powerOn ? 'POWER ON' : 'POWER OUT';
   powerBadge.className = state.powerOn ? 'badge badge-ok' : 'badge badge-danger';
 
-  if (state.phase === PHASE_PLAYING && state.prepActive) {
-    prepText.textContent = `PREPARE THE HOUSE — Storm hits in ${formatCountdown(state.prepTimer)}`;
+  // Mum's Chores Checklist
+  if (state.phase === PHASE_CHORES) {
+    choresPanel.classList.remove('hidden');
+    choresList.innerHTML = state.chores
+      .map((c) => `<li class="${c.completed ? 'done' : ''}">${c.completed ? '✓' : '○'} ${c.label} <span style="opacity:.6">(${c.room})</span></li>`)
+      .join('');
+  } else {
+    choresPanel.classList.add('hidden');
+  }
+
+  // Urgent SMS notification overlay
+  if (state.phoneAlert && state.phoneAlert.active) {
+    phoneSender.textContent = state.phoneAlert.sender;
+    phoneText.textContent = state.phoneAlert.text;
+    phoneAlert.classList.remove('hidden');
+  } else {
+    phoneAlert.classList.add('hidden');
+  }
+
+  // 60s Lockdown Countdown Banner
+  if (state.phase === PHASE_PREP || (state.phase === PHASE_PLAYING && state.prepActive)) {
+    prepText.textContent = `LOCKDOWN — Storm hits in ${formatCountdown(state.prepTimer)}`;
     prepBanner.classList.remove('hidden');
   } else {
     prepBanner.classList.add('hidden');
@@ -205,14 +270,28 @@ function updateHUD() {
   const lookId = player.lookingAtEntryId;
   const grabbedId = player.grabbedFurnitureId;
   const lookFurnId = player.lookingAtFurnitureId;
+  const lookChoreId = player.lookingAtChoreId;
+  const lookPickupId = player.lookingAtPickupId;
 
-  if (state.phase === PHASE_PLAYING && grabbedId >= 0) {
+  if (isInWorld && grabbedId >= 0) {
     const f = state.furniture[grabbedId];
     pleaText.classList.add('hidden');
     interactText.textContent = `[G] Drop ${f.label} — slide against a door or window to barricade`;
     interactFill.style.width = '0%';
     interactPrompt.classList.remove('hidden');
-  } else if (state.phase === PHASE_PLAYING && lookId >= 0) {
+  } else if (isInWorld && lookChoreId >= 0) {
+    const c = state.chores[lookChoreId];
+    pleaText.classList.add('hidden');
+    interactText.textContent = `Hold [E] ${c.label}`;
+    interactFill.style.width = `${Math.round(player.choreHoldProgress * 100)}%`;
+    interactPrompt.classList.remove('hidden');
+  } else if (isInWorld && lookPickupId >= 0) {
+    const p = state.pickups[lookPickupId];
+    pleaText.classList.add('hidden');
+    interactText.textContent = `[E] Pick up ${p.label}`;
+    interactFill.style.width = '0%';
+    interactPrompt.classList.remove('hidden');
+  } else if (isInWorld && lookId >= 0) {
     const e = state.entryPoints[lookId];
     if (e.mimicPleaActive && e.mimicPleaText) {
       pleaText.textContent = e.mimicRevealTimer > 0 && e.mimicTellText
@@ -222,16 +301,16 @@ function updateHUD() {
     } else {
       pleaText.classList.add('hidden');
     }
-    const extra = e.kind === ENTRY_BREAKER
+    const extra = e.kind === ENTRY_BREAKER || state.phase === PHASE_CHORES
       ? ''
       : e.kind === ENTRY_HATCH
         ? ' • [O] Open'
         : ' • [Q] Peek • [O] Open';
     const furnHint = lookFurnId >= 0 ? ` • [G] Grab ${state.furniture[lookFurnId].label}` : '';
-    interactText.textContent = getInteractPrompt(e) + extra + furnHint;
+    interactText.textContent = getInteractPrompt(e, inv) + extra + furnHint;
     interactFill.style.width = `${Math.round(player.interactHoldProgress * 100)}%`;
     interactPrompt.classList.remove('hidden');
-  } else if (state.phase === PHASE_PLAYING && lookFurnId >= 0) {
+  } else if (isInWorld && lookFurnId >= 0) {
     const f = state.furniture[lookFurnId];
     pleaText.classList.add('hidden');
     interactText.textContent = `[G] Grab ${f.label}`;
@@ -242,13 +321,13 @@ function updateHUD() {
     pleaText.classList.add('hidden');
   }
 
-  const showMap = state.phase === PHASE_PLAYING && state.minimapVisible;
+  const showMap = isInWorld && state.minimapVisible;
   minimapPanel.classList.toggle('hidden', !showMap);
   if (showMap) {
     renderFloorPlanMinimap(minimapCanvas, state);
   }
 
-  pointerHint.classList.toggle('hidden', input.pointerLocked || state.phase !== PHASE_PLAYING);
+  pointerHint.classList.toggle('hidden', input.pointerLocked || !isInWorld);
 
   if (state.scareState.flashAlpha > 0.02) {
     scareFlash.style.opacity = state.scareState.flashAlpha.toFixed(2);

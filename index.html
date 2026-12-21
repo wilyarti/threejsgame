@@ -22,22 +22,23 @@
     <!-- Title Overlay -->
     <div id="title-overlay" class="overlay">
       <div class="card">
-        <div class="eyebrow">3:00 AM PREP • 3:14 AM STORM • NIGHTS 1–5</div>
+        <div class="eyebrow">CHORES • 60s LOCKDOWN • 3:14 AM STORM</div>
         <h1>DON'T LET THEM IN</h1>
         <p class="subtitle">
-          <em>Don't Open the Door.</em> Use the quiet window before 3:14 AM to scout the floor plan, drag furniture in front of weak entries, and lock down every door and window before the mimics start knocking.
+          <em>Don't Open the Door.</em> Finish Mum's chores before her urgent text hits—then use 60 seconds to scavenge batteries, hammer &amp; nails, planks, and the home-defense gun while locking down the house.
         </p>
         <div class="controls-grid">
           <div><kbd>WASD</kbd> Move</div>
           <div><kbd>Mouse</kbd> Look (or drag)</div>
           <div><kbd>Shift</kbd> Sprint</div>
-          <div><kbd>E</kbd> / Click Hold: Lock &amp; Board</div>
+          <div><kbd>E</kbd> / Click: Interact &amp; Pickup</div>
           <div><kbd>G</kbd> Grab / Move Furniture</div>
+          <div><kbd>X</kbd> / <kbd>RMB</kbd> Fire Gun</div>
           <div><kbd>Q</kbd> Peek for Mimic Tells</div>
           <div><kbd>O</kbd> Open Door (Risky!)</div>
           <div><kbd>F</kbd> Flashlight</div>
           <div><kbd>Tab</kbd> Toggle Floor Plan</div>
-          <div><kbd>Space</kbd> Skip Prep Phase</div>
+          <div><kbd>Space</kbd> Skip Chores / Prep</div>
           <div><kbd>V</kbd> Camera View</div>
         </div>
         <button id="btn-start" class="btn-primary">PLAY NIGHT 1</button>
@@ -48,7 +49,7 @@
     <div id="hud" class="hidden">
       <div class="hud-top-left">
         <div id="hud-night" class="night-tag">NIGHT 1 / 5</div>
-        <div id="hud-clock" class="clock">3:00 AM</div>
+        <div id="hud-clock" class="clock">2:56 AM</div>
         <div class="meta-row">
           <span id="hud-room">Hallway</span>
           <span class="dot">•</span>
@@ -59,10 +60,38 @@
           <span>Mimics <strong id="hud-mimics">2/5</strong></span>
         </div>
         <div id="hud-power" class="badge badge-ok">POWER ON</div>
+
+        <!-- Compact Inventory Pills -->
+        <div id="inventory-bar" class="inv-bar">
+          <span id="inv-battery" class="inv-pill">🔋 68%</span>
+          <span id="inv-hammer" class="inv-pill inv-missing">🔨 —</span>
+          <span id="inv-planks" class="inv-pill inv-missing">🪵 0</span>
+          <span id="inv-gun" class="inv-pill inv-missing">🔫 —</span>
+        </div>
       </div>
 
+      <!-- Mum's Chores Checklist (PHASE_CHORES) -->
+      <div id="chores-panel" class="chores-panel hidden">
+        <div class="chores-head">
+          <span>MUM'S CHORES</span>
+          <button id="btn-skip-chores" class="btn-skip-prep" type="button">Skip [Space]</button>
+        </div>
+        <ul id="chores-list" class="chores-list"></ul>
+      </div>
+
+      <!-- Urgent SMS Phone Alert Overlay -->
+      <div id="phone-alert" class="phone-alert hidden">
+        <div class="phone-head">
+          <span class="phone-dot"></span>
+          <strong id="phone-sender">MUM</strong>
+          <span class="phone-tag">SMS • NOW</span>
+        </div>
+        <div id="phone-text" class="phone-text"></div>
+      </div>
+
+      <!-- 60s Lockdown Countdown Banner (PHASE_PREP) -->
       <div id="prep-banner" class="prep-banner hidden">
-        <span id="prep-text">PREPARE THE HOUSE — Storm hits in 1:00</span>
+        <span id="prep-text">LOCKDOWN — Storm hits in 1:00</span>
         <button id="btn-skip-prep" class="btn-skip-prep" type="button">Skip [Space]</button>
       </div>
 
@@ -89,7 +118,7 @@
           <span class="lg-item"><i class="dot-ok"></i>Secured</span>
           <span class="lg-item"><i class="dot-furn"></i>Barricaded</span>
           <span class="lg-item"><i class="dot-warn"></i>Knock</span>
-          <span class="lg-item"><i class="dot-open"></i>Open</span>
+          <span class="lg-item"><i class="dot-pick"></i>Supply</span>
         </div>
       </div>
 

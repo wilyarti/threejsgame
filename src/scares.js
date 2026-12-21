@@ -2,6 +2,7 @@
 // Combines player telemetry (stillness, mouse whip velocity, entry hover, hold-to-lock,
 // turning away, repeated door checks, opening door to a mimic) with randomized cooldowns,
 // weighted dice rolls, and false alarms.
+// Guarantees visual jump-scare positions never push real AI monsters inside solid walls.
 
 import {
   SCARE_NONE,
@@ -25,12 +26,33 @@ import {
   MONSTER_SHADOW,
   MONSTER_CLOWN,
   MONSTER_ANTLERED,
+  MONSTER_EXT_MARGIN,
   ENTRY_WINDOW,
   ENTRY_DOOR,
   ENTRY_HATCH,
 } from './constants.js';
+import { HOUSE_MIN_X, HOUSE_MAX_X, HOUSE_MIN_Z, HOUSE_MAX_Z } from './houseLayout.js';
 import { nextRandom, randRange, pickWeighted } from './rng.js';
 import { pushAudioEvent, computeStereoPan } from './state.js';
+
+function pushOutsideHouse(x, z) {
+  const minX = HOUSE_MIN_X - MONSTER_EXT_MARGIN;
+  const maxX = HOUSE_MAX_X + MONSTER_EXT_MARGIN;
+  const minZ = HOUSE_MIN_Z - MONSTER_EXT_MARGIN;
+  const maxZ = HOUSE_MAX_Z + MONSTER_EXT_MARGIN;
+  if (x > minX && x < maxX && z > minZ && z < maxZ) {
+    const dL = x - minX;
+    const dR = maxX - x;
+    const dN = z - minZ;
+    const dS = maxZ - z;
+    const m = Math.min(dL, dR, dN, dS);
+    if (m === dL) return [minX, z];
+    if (m === dR) return [maxX, z];
+    if (m === dN) return [x, minZ];
+    return [x, maxZ];
+  }
+  return [x, z];
+}
 
 function pickActiveMonster(state, preferredKind) {
   if (preferredKind >= 0 && state.monsters[preferredKind] && state.monsters[preferredKind].active) {
@@ -82,11 +104,12 @@ export function triggerScare(state, type, opts = {}) {
       state.clockStoppedTimer = 2.1;
       player.sanity = Math.max(0, player.sanity - 12);
       if (entry) {
+        const [sx, sz] = pushOutsideHouse(entry.outsideX, entry.outsideZ);
         m.scareOverrideTimer = 1.3;
-        m.scareX = entry.x + entry.nx * 0.92;
-        m.scareZ = entry.z + entry.nz * 0.92;
+        m.scareX = sx;
+        m.scareZ = sz;
         m.scareY = 0;
-        m.scareYaw = Math.atan2(-entry.nx, -entry.nz);
+        m.scareYaw = Math.atan2(entry.x - sx, entry.z - sz);
       }
       pushAudioEvent(state, AUDIO_SCARE_STINGER, pan, 0.88, 1.12);
       if (m.kind === MONSTER_CLOWN) pushAudioEvent(state, AUDIO_CLOWN_LAUGH, pan, 0.72, 1.08);
@@ -94,6 +117,7 @@ export function triggerScare(state, type, opts = {}) {
     }
 
     case SCARE_CLOWN_BEHIND: {
+      // Visual-only phantom flash — NEVER alters the real AI monster's (x, z) coordinates!
       const m = pickActiveMonster(state, state.monsters[MONSTER_CLOWN].active ? MONSTER_CLOWN : MONSTER_EYELESS);
       sc.monsterKind = m.kind;
       sc.duration = 0.8;
@@ -106,9 +130,9 @@ export function triggerScare(state, type, opts = {}) {
       player.sanity = Math.max(0, player.sanity - 14);
       const fx = -Math.sin(player.yaw);
       const fz = -Math.cos(player.yaw);
-      m.scareOverrideTimer = 0.72;
-      m.scareX = player.x + fx * 1.65;
-      m.scareZ = player.z + fz * 1.65;
+      m.scareOverrideTimer = 0.55;
+      m.scareX = player.x + fx * 1.75;
+      m.scareZ = player.z + fz * 1.75;
       m.scareY = 0;
       m.scareYaw = player.yaw + Math.PI;
       pushAudioEvent(state, AUDIO_SCARE_STINGER, 0, 0.92, 1.25);
@@ -130,11 +154,12 @@ export function triggerScare(state, type, opts = {}) {
         entry.rattleTimer = 0.9;
         entry.cracked = true;
         entry.integrity = Math.max(20, entry.integrity - 8);
+        const [sx, sz] = pushOutsideHouse(entry.outsideX, entry.outsideZ);
         m.scareOverrideTimer = 1.1;
-        m.scareX = entry.x + entry.nx * 1.0;
-        m.scareZ = entry.z + entry.nz * 1.0;
+        m.scareX = sx;
+        m.scareZ = sz;
         m.scareY = 0;
-        m.scareYaw = Math.atan2(-entry.nx, -entry.nz);
+        m.scareYaw = Math.atan2(entry.x - sx, entry.z - sz);
       }
       pushAudioEvent(state, AUDIO_GLASS_CRACK, pan, 0.9, 0.95);
       pushAudioEvent(state, AUDIO_SCARE_STINGER, pan, 0.85, 0.72);
@@ -142,6 +167,7 @@ export function triggerScare(state, type, opts = {}) {
     }
 
     case SCARE_HALLWAY_SILHOUETTE: {
+      // Uses renderer-only silhouetteFlash mesh — never moves real AI monsters indoors.
       sc.monsterKind = state.monsters[MONSTER_SHADOW].active ? MONSTER_SHADOW : MONSTER_EYELESS;
       sc.duration = 1.0;
       sc.timer = sc.duration;
@@ -163,9 +189,7 @@ export function triggerScare(state, type, opts = {}) {
       sc.globalCooldown = randRange(state.rng, 6.0, 10.0);
       state.lightningFlash = state.photosensitiveMode ? 0.35 : 1.0;
       state.pendingThunderDelay = 0.35;
-      if (entry) {
-        entry.mimicRevealTimer = 2.5;
-      }
+      if (entry) entry.mimicRevealTimer = 2.5;
       pushAudioEvent(state, AUDIO_THUNDER, pan, 0.85, 0.95);
       break;
     }
@@ -216,7 +240,6 @@ export function updateScareSystem(state, input, dt) {
     if (sc.cooldowns[i] > 0) sc.cooldowns[i] = Math.max(0, sc.cooldowns[i] - dt);
   }
 
-  // Input telemetry tracking
   const mouseMag = Math.hypot(input.mouseDeltaX, input.mouseDeltaY) / Math.max(dt, 0.008);
   const keyTurn = (input.turnLeft || input.turnRight) ? 1.8 : 0;
   tel.mouseWhipSpeed = mouseMag * 0.0022 + keyTurn;
@@ -237,9 +260,8 @@ export function updateScareSystem(state, input, dt) {
 
   const lookId = player.lookingAtEntryId;
   if (lookId >= 0) {
-    if (tel.hoveredEntryId === lookId) {
-      tel.entryHoverDuration += dt;
-    } else {
+    if (tel.hoveredEntryId === lookId) tel.entryHoverDuration += dt;
+    else {
       tel.hoveredEntryId = lookId;
       tel.entryHoverDuration = 0;
     }

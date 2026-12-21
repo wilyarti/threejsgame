@@ -1,0 +1,136 @@
+// Input capture layer with Pointer Lock + graceful drag-to-look & arrow-key fallback.
+// Writes directly into the flat InputState struct and clears per-tick deltas cleanly.
+
+export function bindInputListeners(canvas, input, callbacks = {}) {
+  let isDragging = false;
+  let lastDragX = 0;
+  let lastDragY = 0;
+
+  function onKeyDown(e) {
+    const code = e.code;
+    if (code === 'KeyW' || code === 'ArrowUp') input.forward = true;
+    if (code === 'KeyS' || code === 'ArrowDown') input.backward = true;
+    if (code === 'KeyA') input.left = true;
+    if (code === 'KeyD') input.right = true;
+    if (code === 'ArrowLeft') input.turnLeft = true;
+    if (code === 'ArrowRight') input.turnRight = true;
+    if (code === 'ShiftLeft' || code === 'ShiftRight') input.sprint = true;
+    if (code === 'KeyE') {
+      if (!input.interact) input.interactJustPressed = true;
+      input.interact = true;
+    }
+    if (code === 'KeyQ') {
+      if (!input.peep) input.peepJustPressed = true;
+      input.peep = true;
+    }
+    if (code === 'KeyF' && !e.repeat) input.flashlightJustToggled = true;
+    if (code === 'KeyV' && !e.repeat) input.cameraJustToggled = true;
+    if (code === 'KeyM' && !e.repeat && callbacks.onToggleMute) callbacks.onToggleMute();
+    if (code === 'KeyR' && !e.repeat && callbacks.onRestart) callbacks.onRestart();
+  }
+
+  function onKeyUp(e) {
+    const code = e.code;
+    if (code === 'KeyW' || code === 'ArrowUp') input.forward = false;
+    if (code === 'KeyS' || code === 'ArrowDown') input.backward = false;
+    if (code === 'KeyA') input.left = false;
+    if (code === 'KeyD') input.right = false;
+    if (code === 'ArrowLeft') input.turnLeft = false;
+    if (code === 'ArrowRight') input.turnRight = false;
+    if (code === 'ShiftLeft' || code === 'ShiftRight') input.sprint = false;
+    if (code === 'KeyE') input.interact = false;
+    if (code === 'KeyQ') input.peep = false;
+  }
+
+  function onMouseMove(e) {
+    if (document.pointerLockElement === canvas) {
+      input.pointerLocked = true;
+      input.mouseDeltaX += e.movementX || 0;
+      input.mouseDeltaY += e.movementY || 0;
+    } else if (isDragging) {
+      input.mouseDeltaX += (e.clientX - lastDragX) * 1.45;
+      input.mouseDeltaY += (e.clientY - lastDragY) * 1.45;
+      lastDragX = e.clientX;
+      lastDragY = e.clientY;
+    }
+  }
+
+  function onMouseDown(e) {
+    if (e.target !== canvas) return;
+    if (callbacks.onUserGesture) callbacks.onUserGesture();
+    if (e.button === 0) {
+      if (document.pointerLockElement !== canvas) {
+        try {
+          if (canvas.requestPointerLock) {
+            const p = canvas.requestPointerLock();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          }
+        } catch {
+          // Graceful drag fallback if Pointer Lock is blocked
+        }
+        isDragging = true;
+        lastDragX = e.clientX;
+        lastDragY = e.clientY;
+      } else {
+        input.interact = true;
+        input.interactJustPressed = true;
+      }
+    }
+  }
+
+  function onMouseUp(e) {
+    if (e.button === 0) {
+      isDragging = false;
+      if (document.pointerLockElement === canvas) {
+        input.interact = false;
+      }
+    }
+  }
+
+  function onPointerLockChange() {
+    input.pointerLocked = document.pointerLockElement === canvas;
+    if (!input.pointerLocked) {
+      isDragging = false;
+    }
+  }
+
+  function onBlur() {
+    input.forward = false;
+    input.backward = false;
+    input.left = false;
+    input.right = false;
+    input.sprint = false;
+    input.interact = false;
+    input.peep = false;
+    input.turnLeft = false;
+    input.turnRight = false;
+    isDragging = false;
+  }
+
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('mousemove', onMouseMove);
+  canvas.addEventListener('mousedown', onMouseDown);
+  window.addEventListener('mouseup', onMouseUp);
+  document.addEventListener('pointerlockchange', onPointerLockChange);
+  window.addEventListener('blur', onBlur);
+
+  return function unbind() {
+    window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('keyup', onKeyUp);
+    window.removeEventListener('mousemove', onMouseMove);
+    canvas.removeEventListener('mousedown', onMouseDown);
+    window.removeEventListener('mouseup', onMouseUp);
+    document.removeEventListener('pointerlockchange', onPointerLockChange);
+    window.removeEventListener('blur', onBlur);
+  };
+}
+
+export function clearInputFrameDeltas(input) {
+  input.mouseDeltaX = 0;
+  input.mouseDeltaY = 0;
+  input.interactJustPressed = false;
+  input.peepJustPressed = false;
+  input.flashlightJustToggled = false;
+  input.cameraJustToggled = false;
+}

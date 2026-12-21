@@ -1,10 +1,14 @@
 {
-  "name": "${PROJECT_NAME}",
+  "name": "threejsgame-lockdown-night",
   "version": "1.0.0",
-  "description": "",
+  "description": "Roblox-style 3D horror browser game built with Three.js using flat-state Casey Muratori-style ES6 modules.",
+  "type": "module",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "npx --yes serve . -l 8080",
+    "start": "npx --yes serve . -l 8080",
+    "test": "node tests/sim.test.js",
+    "check": "node --check src/constants.js src/rng.js src/houseLayout.js src/state.js src/scares.js src/simulation.js src/textures.js src/models.js src/renderer.js src/audio.js src/input.js src/netAdapter.js src/main.js index.js"
   },
   "private": true
 }

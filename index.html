@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Lockdown Night — Roblox-Style 3D Horror</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <canvas id="game-canvas"></canvas>
+    <div id="scare-flash"></div>
+    <div id="vignette"></div>
+
+    <!-- Title Overlay -->
+    <div id="title-overlay" class="overlay">
+      <div class="card">
+        <div class="eyebrow">12:00 AM — 6:00 AM</div>
+        <h1>LOCKDOWN NIGHT</h1>
+        <p class="subtitle">
+          Lock doors, shutter &amp; board windows, latch the basement hatch, and keep the breaker online until dawn.
+        </p>
+        <div class="controls-grid">
+          <div><kbd>WASD</kbd> Move</div>
+          <div><kbd>Mouse</kbd> Look (or drag)</div>
+          <div><kbd>Shift</kbd> Sprint</div>
+          <div><kbd>E</kbd> / Click Hold: Lock &amp; Board</div>
+          <div><kbd>Q</kbd> Peek Door/Window</div>
+          <div><kbd>F</kbd> Flashlight</div>
+          <div><kbd>V</kbd> Camera View</div>
+          <div><kbd>M</kbd> Mute Audio</div>
+        </div>
+        <button id="btn-start" class="btn-primary">PLAY NIGHT</button>
+      </div>
+    </div>
+
+    <!-- In-Game HUD -->
+    <div id="hud" class="hidden">
+      <div class="hud-top-left">
+        <div id="hud-clock" class="clock">12:00 AM</div>
+        <div class="meta-row">
+          <span id="hud-room">Hallway</span>
+          <span class="dot">•</span>
+          <span>Secured <strong id="hud-secured">0/7</strong></span>
+          <span class="dot">•</span>
+          <span>House <strong id="hud-integrity">100%</strong></span>
+        </div>
+        <div id="hud-power" class="badge badge-ok">POWER ON</div>
+      </div>
+
+      <div class="hud-top-right">
+        <button id="btn-cam" class="btn-chip" type="button">View [V]</button>
+        <button id="btn-mute" class="btn-chip" type="button">Sound: ON [M]</button>
+        <button id="btn-photo" class="btn-chip" type="button">Safe Flash: OFF</button>
+      </div>
+
+      <div id="crosshair"></div>
+
+      <div id="status-toast" class="toast hidden"></div>
+
+      <div id="interact-prompt" class="interact hidden">
+        <div id="interact-text"></div>
+        <div class="interact-bar"><div id="interact-fill"></div></div>
+      </div>
+
+      <div id="pointer-hint" class="pointer-hint hidden">
+        Click canvas to lock mouse look • Drag or <kbd>←</kbd>/<kbd>→</kbd> to turn
+      </div>
+
+      <div class="hud-bottom-left">
+        <div class="meter">
+          <span>Flashlight</span>
+          <div class="track"><div id="bar-battery" class="fill fill-battery"></div></div>
+        </div>
+        <div class="meter">
+          <span>Stamina</span>
+          <div class="track"><div id="bar-stamina" class="fill fill-stamina"></div></div>
+        </div>
+        <div class="meter">
+          <span>Sanity</span>
+          <div class="track"><div id="bar-sanity" class="fill fill-sanity"></div></div>
+        </div>
+        <div class="meter">
+          <span>Threat</span>
+          <div class="track"><div id="bar-threat" class="fill fill-threat"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Win / Lose Overlay -->
+    <div id="end-overlay" class="overlay hidden">
+      <div class="card">
+        <h2 id="end-title">BREACHED</h2>
+        <p id="end-subtitle" class="subtitle"></p>
+        <button id="btn-restart" class="btn-primary">PLAY AGAIN [R]</button>
+      </div>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

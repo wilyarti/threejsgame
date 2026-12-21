@@ -1,18 +1,32 @@
 // Flat Casey Muratori-style state structs for "DON'T LET THEM IN" (Don't Open the Door).
-// Includes Delivery -> Dishes -> 60s Scavenge flow, Phone SMS thread, 6 interior doors with
-// per-room key deadlocking, furniture-disguise mimic state, and 5-entity mimic roster.
+// Includes 10 PM -> 6 AM hourly stages, quiet lulls, hourly checkpoints, keypad multi-beep
+// unlock delay, Floating Serpent gaze-lock state, split switchboard circuits (2-of-4 cap),
+// phone battery/camera/spoofed texts, wet footprints, and 6 interior doors with per-room keys.
 
 import {
   PHASE_TITLE,
   CAM_FIRST_PERSON,
   PLAYER_MAX_STAMINA,
+  HOUR_10PM,
+  HOUR_11PM,
+  HOUR_12AM,
+  HOUR_1AM,
+  HOUR_2AM,
+  HOUR_3AM,
+  HOUR_4AM,
+  HOUR_5AM,
+  HOUR_6AM,
+  HOUR_STAGES,
   PREP_START_MINUTES,
   NIGHT_START_MINUTES,
   NIGHT_END_MINUTES,
+  FIRST_SIGNS_DURATION,
+  KEYPAD_UNLOCK_DELAY,
   MAX_STORY_NIGHTS,
   MONSTER_COUNT,
   MONSTER_DEFS,
   MONSTER_EYELESS,
+  MONSTER_SERPENT,
   MSTATE_INACTIVE,
   MSTATE_STALKING,
   MSTATE_TRAPPED,
@@ -21,6 +35,8 @@ import {
   MAX_AUDIO_EVENTS,
   MAX_ENTRY_POINTS,
   MAX_NOISE_PINGS,
+  MAX_FOOTPRINTS,
+  CIRCUIT_KEYS,
   getPrepDurationForNight,
 } from './constants.js';
 import {
@@ -44,7 +60,7 @@ export function createPlayerEntity(id, x = 0, z = 3.0) {
     z,
     vx: 0,
     vz: 0,
-    yaw: 0, // forward = (-sin(yaw), -cos(yaw)) -> faces north down hallway
+    yaw: 0,
     pitch: -0.04,
     stamina: PLAYER_MAX_STAMINA,
     maxStaminaBonus: 0,
@@ -54,7 +70,7 @@ export function createPlayerEntity(id, x = 0, z = 3.0) {
     walkPhase: 0,
     footstepAccum: 0,
     flashlightOn: true,
-    battery: 68,
+    battery: 72,
     sanity: 100,
     roomName: 'Hallway',
     lookingAtEntryId: -1,
@@ -62,6 +78,7 @@ export function createPlayerEntity(id, x = 0, z = 3.0) {
     lookingAtFurnitureId: -1,
     lookingAtChoreId: -1,
     lookingAtPickupId: -1,
+    nearOutletId: '',
     grabbedFurnitureId: -1,
     dragAudioCooldown: 0,
     interactHoldProgress: 0,
@@ -118,7 +135,7 @@ export function createInteriorDoorState(def) {
     hingeDir: def.hingeDir || 1,
     open: true,
     deadlocked: false,
-    openAngle: 1.0, // visual animation interpolation 0=closed, 1=open
+    openAngle: 1.0,
     rattleTimer: 0,
     thumpTimer: 0,
   };
@@ -136,7 +153,7 @@ export function createFurnitureState(def, index) {
     w: def.w,
     d: def.d,
     h: def.h,
-    rotSteps: 0, // 0, 1, 2, 3 (multiples of 90 deg)
+    rotSteps: 0,
     mass: def.mass,
     weightClass: def.weightClass || 'medium',
     moveSpeedMult: def.moveSpeedMult || 0.6,
@@ -218,17 +235,14 @@ export function createEntryPointState(def) {
     canBoard: def.canBoard !== undefined ? def.canBoard : def.maxBoards > 0,
     canFurnitureBarricade: def.canFurnitureBarricade !== undefined ? def.canFurnitureBarricade : true,
     hasKeypad: Boolean(def.hasKeypad),
-    // Security state
     locked: def.kind === ENTRY_BREAKER,
     shuttersClosed: false,
     boards: 0,
     integrity: 100,
     cracked: false,
     powerOn: def.kind === ENTRY_BREAKER,
-    // Furniture barricade reinforcement
     furnitureBarricaded: false,
     furnitureReinforce: 0,
-    // Mimic / lure state
     monsterPressure: 0,
     lastCheckedTime: -99,
     checkCountWindow: 0,
@@ -239,6 +253,7 @@ export function createEntryPointState(def) {
     mimicPleaActive: false,
     mimicRevealTimer: 0,
     mimicTellText: '',
+    mimicRuleText: '',
   };
 }
 
@@ -250,19 +265,19 @@ export function createMonsterState(kind, startX, startZ, waypointIdx, nightNumbe
     kind,
     name: def.name,
     introNight: def.introNight,
-    active,
-    aiState: active ? MSTATE_STALKING : MSTATE_INACTIVE,
+    active: kind === MONSTER_SERPENT ? false : active, // Serpent activates dynamically from 2 AM/3 AM or spawn helper
+    aiState: kind === MONSTER_SERPENT ? MSTATE_INACTIVE : (active ? MSTATE_STALKING : MSTATE_INACTIVE),
     x: startX,
-    y: 0,
+    y: kind === MONSTER_SERPENT ? 1.55 : 0,
     z: startZ,
     yaw: 0,
     targetEntryId: -1,
     waypointIdx,
-    stateTimer: 3.5 + kind * 1.4,
-    attackCooldown: 2.6,
+    stateTimer: 4.5 + kind * 1.6,
+    attackCooldown: 3.0,
     staggerTimer: 0,
-    aggression: 0.18,
-    visible: active,
+    aggression: 0.14,
+    visible: kind === MONSTER_SERPENT ? false : active,
     peekingAtEntryId: -1,
     walkPhase: 0,
     lurePleaIndex: 0,
@@ -273,11 +288,13 @@ export function createMonsterState(kind, startX, startZ, waypointIdx, nightNumbe
     scareYaw: 0,
     flickerHidden: false,
     breachedEntryId: -1,
-    // Furniture-disguise mimic & room isolation state
     insideHouse: false,
     disguisedFurnitureId: -1,
     trappedRoomId: '',
     trappedThumpTimer: 2.5,
+    // Floating Serpent gaze-lock state
+    gazeLocked: false,
+    serpentAudioCooldown: 0,
   };
 }
 
@@ -308,12 +325,39 @@ export function pushNoisePing(state, x, z, kind = 'knock') {
   pings.push({ x, z, age: 0, maxAge, kind });
 }
 
+export function pushFootprintTrail(state, fromX, fromZ, toX, toZ, count = 8) {
+  if (!state.footprints) state.footprints = [];
+  const dx = toX - fromX;
+  const dz = toZ - fromZ;
+  const dist = Math.hypot(dx, dz) || 1;
+  const dirX = dx / dist;
+  const dirZ = dz / dist;
+  const perpX = -dirZ;
+  const perpZ = dirX;
+  const rot = Math.atan2(dx, dz);
+
+  for (let i = 0; i < count; i++) {
+    const t = (i + 0.6) / (count + 0.5);
+    const side = (i % 2 === 0 ? 1 : -1) * 0.14;
+    if (state.footprints.length >= MAX_FOOTPRINTS) state.footprints.shift();
+    state.footprints.push({
+      x: fromX + dx * t + perpX * side,
+      z: fromZ + dz * t + perpZ * side,
+      rot,
+      side,
+      age: 0,
+      maxAge: 95,
+    });
+  }
+}
+
 const MONSTER_SPAWNS = [
   [-11.5, 10.5, 1],  // Eyeless Creature
   [11.5, 10.5, 8],   // Shadow Intruder
   [-13.0, -4.5, 3],  // Mimic Clown
   [13.0, -9.5, 6],   // Antlered Mimic
   [0.0, 13.5, 0],    // Neighbor Mimic
+  [0.0, -14.0, 5],   // Floating Serpent
 ];
 
 export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
@@ -322,7 +366,6 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
   for (let i = 0; i < ENTRY_POINT_DEFS.length; i++) {
     entryPoints[i] = createEntryPointState(ENTRY_POINT_DEFS[i]);
   }
-  // Start Front Door locked for the Delivery keypad sequence on Night 1
   if (nightNumber === 1) {
     entryPoints[0].locked = true;
   }
@@ -340,14 +383,11 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
 
   const players = [createPlayerEntity(0, 0.0, 3.0)];
   const prepDuration = getPrepDurationForNight(nightNumber);
-  const stormIntensity = Math.min(1.0, 0.45 + (nightNumber - 1) * 0.14);
+  const stormIntensity = Math.min(1.0, 0.42 + (nightNumber - 1) * 0.14);
 
-  // Randomized 4-digit Front Door Keypad code (readable inside Phone [P]!)
   const frontDoorCode = String(1000 + Math.floor(nextRandom(rng) * 9000));
-
-  // Randomized SMS lockdown trigger during PHASE_DISHES (10–30s or 35–95% dish progress)
-  const dishesTextTimer = 10 + nextRandom(rng) * 20;
-  const dishesTriggerProgress = 0.35 + nextRandom(rng) * 0.6;
+  const dishesTextTimer = 14 + nextRandom(rng) * 18;
+  const dishesTriggerProgress = 0.55 + nextRandom(rng) * 0.4;
 
   return {
     phase: PHASE_TITLE,
@@ -358,7 +398,26 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
     tickCount: 0,
     nightProgress: 0,
 
-    // Finalized Opening Flow: PHASE_DELIVERY -> PHASE_DISHES -> 60s PHASE_PREP -> PHASE_PLAYING
+    // Hourly Stage Progression (10 PM -> 6 AM Dawn) + Checkpoints
+    hourIndex: HOUR_10PM,
+    hourBannerTimer: 0,
+    hourBannerText: '',
+    hourBannerSubtitle: '',
+    checkpointHour: -1, // >= HOUR_12AM once reached
+    firstSignsTimer: FIRST_SIGNS_DURATION,
+    firstSignsFlickered: false,
+    firstSignsShadowTriggered: false,
+    serpentSpawned: false,
+    spoofedTextCooldown: 28,
+    spoofedTextCount: 0,
+    peakWaveTriggered: false,
+
+    // Tension Director: Quiet Lulls (20-35s calm valleys at ~45-55 BPM)
+    lullActive: false,
+    lullTimer: 0,
+    lullCooldown: 0,
+
+    // Opening Flow: 10 PM Delivery -> Dishes -> 11 PM First Signs -> 12 AM 60s Lockdown -> 1 AM-6 AM
     chores,
     choresCompletedCount: 0,
     deliveryAccepted: false,
@@ -369,18 +428,23 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
     dishesTriggerProgress,
     waterRunning: false,
 
-    // Sleek toggleable Phone UI [P] with SMS thread
+    // Toggleable Phone UI [P] with live security cam, battery, SMS & mimic notes
     phoneOpen: false,
+    phoneTab: 'messages', // 'messages' | 'camera' | 'notes'
+    phoneBattery: 100,
+    chargingPhone: false,
     phoneMessages: [
       {
         sender: 'MUM',
-        time: '2:55 AM',
+        time: '10:02 PM',
         text: `Late-night delivery should be on the porch. Front door keypad code is ${frontDoorCode}. After you bring it in, wash the dishes in the kitchen.`,
+        spoofed: false,
       },
       {
         sender: 'COURIER',
-        time: '2:56 AM',
+        time: '10:04 PM',
         text: 'Order dropped at your front mat. Stay dry — storm is rolling in hard.',
+        spoofed: false,
       },
     ],
     phoneAlert: {
@@ -390,13 +454,28 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
       text: '',
     },
 
-    // Randomized 4-digit Front Door Keypad
+    // Front Door Keypad + Multi-Beep Unlock Delay
     frontDoorCode,
     keypadOpen: false,
     keypadInput: '',
     keypadErrorTimer: 0,
+    keypadUnlockPending: false,
+    keypadUnlockTimer: 0,
+    keypadUnlockDuration: KEYPAD_UNLOCK_DELAY,
+    keypadBeepCount: 0,
+    keypadBeepNext: 0,
+    keypadTargetLocked: true,
 
-    // Overhead Ceiling Latch / Attic Hatch (jump + lock bolts in exact order!)
+    // Split Switchboard Circuits (2-of-4 storm power cap)
+    switchboardOpen: false,
+    circuits: {
+      living: false,
+      kitchen: true,
+      hallway: true,
+      exterior: false,
+    },
+
+    // Overhead Ceiling Latch / Attic Hatch
     ceilingHatch: (() => {
       const labels = ['L', 'C', 'R'];
       const seq = [0, 1, 2];
@@ -420,7 +499,7 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
       };
     })(),
 
-    // Prep / planning / scavenge phase before storm hits (3:00 AM -> 3:14 AM)
+    // Prep / scavenge phase (12:00 AM lockdown countdown)
     prepActive: true,
     prepDuration,
     prepTimer: prepDuration,
@@ -435,23 +514,23 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
     tricksResisted: 0,
     doorsOpenedUnsafe: 0,
     mimicsTrappedCount: 0,
-    threatLevel: 0.1,
+    threatLevel: 0.05,
     houseIntegrity: 100,
     powerOn: true,
-    breakerTripTimer: Math.max(18, 30 - nightNumber * 2.4),
+    breakerTripTimer: Math.max(24, 38 - nightNumber * 2.5),
     lampFlicker: 1.0,
     lampBlackoutTimer: 0,
 
     // Heavy storm state
     stormIntensity,
     lightningFlash: 0,
-    nextLightningTimer: 7.5,
+    nextLightningTimer: 8.5,
     pendingThunderDelay: 0,
-    nextCreakTimer: 6.5,
+    nextCreakTimer: 7.5,
 
-    // Clock / metronome (faster escalating BPM curve)
-    clockBpm: 52,
-    clockTempo: 52 / 60,
+    // Clock / metronome (slows down to ~45-55 BPM during quiet lulls)
+    clockBpm: 50,
+    clockTempo: 50 / 60,
     clockStoppedTimer: 0,
     clockSkipNext: false,
 
@@ -467,15 +546,14 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
     breachMonsterKind: MONSTER_EYELESS,
     cameraShake: 0,
 
-    // Multiplayer-ready flat players array
     localPlayerId: 0,
     players,
 
-    // Interactive house systems, interior doors, moveable furniture, acoustic pings & 5 mimics
     entryPoints,
     interiorDoors,
     furniture,
     noisePings: [],
+    footprints: [],
     monsters,
 
     scareTelemetry: {
@@ -500,7 +578,7 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
       intensity: 0,
       entryId: -1,
       monsterKind: MONSTER_EYELESS,
-      globalCooldown: 5.0,
+      globalCooldown: 5.5,
       cooldowns: new Float32Array(12),
       flashAlpha: 0,
       silhouetteFlash: 0,
@@ -535,6 +613,29 @@ export function getActiveMimicCount(state) {
     if (state.monsters[i].active) n++;
   }
   return n;
+}
+
+export function getActiveCircuitCount(state) {
+  if (!state.circuits) return 0;
+  let n = 0;
+  for (let i = 0; i < CIRCUIT_KEYS.length; i++) {
+    if (state.circuits[CIRCUIT_KEYS[i]]) n++;
+  }
+  return n;
+}
+
+export function getHourStageForProgress(nightProgress) {
+  const p = Math.max(0, Math.min(1, nightProgress));
+  if (p >= 1.0) return HOUR_6AM;
+  if (p >= 0.84) return HOUR_5AM;
+  if (p >= 0.68) return HOUR_4AM;
+  if (p >= 0.44) return HOUR_3AM;
+  if (p >= 0.22) return HOUR_2AM;
+  return HOUR_1AM;
+}
+
+export function getHourStageDef(hourIndex) {
+  return HOUR_STAGES[Math.max(0, Math.min(HOUR_STAGES.length - 1, hourIndex))];
 }
 
 export function hasKeyForInteriorDoor(inv, door) {
@@ -596,19 +697,28 @@ export function getEntrySecurityScore(entry) {
   return Math.min(1, score);
 }
 
-export function getClockLabel(nightProgress, prepActive = false, prepTimer = 0, prepDuration = 60, isOpening = false) {
-  if (isOpening) return '2:56 AM';
-  let totalMinutes;
+export function getClockLabel(
+  nightProgress,
+  prepActive = false,
+  prepTimer = 0,
+  prepDuration = 60,
+  isOpening = false,
+  hourIndex = -1
+) {
+  if (hourIndex === HOUR_11PM) return '11:00 PM';
+  if (isOpening || hourIndex === HOUR_10PM) return '10:15 PM';
   if (prepActive && prepDuration > 0) {
     const p = 1 - Math.max(0, Math.min(1, prepTimer / prepDuration));
-    totalMinutes = Math.floor(PREP_START_MINUTES + p * (NIGHT_START_MINUTES - PREP_START_MINUTES));
-  } else {
-    const clamped = Math.min(1, Math.max(0, nightProgress));
-    totalMinutes = Math.floor(NIGHT_START_MINUTES + clamped * (NIGHT_END_MINUTES - NIGHT_START_MINUTES));
+    const min = Math.floor(p * 59);
+    const mm = min < 10 ? `0${min}` : `${min}`;
+    return `12:${mm} AM`;
   }
+  const clamped = Math.min(1, Math.max(0, nightProgress));
+  const totalMinutes = Math.floor(NIGHT_START_MINUTES + clamped * (NIGHT_END_MINUTES - NIGHT_START_MINUTES));
   const hour24 = Math.floor(totalMinutes / 60);
   const min = totalMinutes % 60;
   const mm = min < 10 ? `0${min}` : `${min}`;
+  if (hour24 === 0) return `12:${mm} AM`;
   return `${hour24}:${mm} AM`;
 }
 

@@ -22,10 +22,10 @@
     <!-- Title Overlay -->
     <div id="title-overlay" class="overlay">
       <div class="card">
-        <div class="eyebrow">DELIVERY • DISHES • 60s LOCKDOWN • 3:14 AM STORM</div>
+        <div class="eyebrow">10 PM EVENING • 11 PM SIGNS • 12 AM LOCKDOWN • 3:14 AM STORM • 6 AM DAWN</div>
         <h1>DON'T LET THEM IN</h1>
         <p class="subtitle">
-          <em>Don't Open the Door.</em> Check your phone [P] for the front door code to accept your delivery, wash the dishes, then survive the 60-second lockdown: grab room keys [K], weapons, and supplies—and beware mimics disguised as furniture.
+          <em>Don't Open the Door.</em> Check your phone [P] for the front door code, accept delivery &amp; wash dishes, survive the 12 AM lockdown, balance 2-of-4 breaker circuits, and hold your gaze on the Floating Serpent until 6 AM Dawn.
         </p>
         <div class="controls-grid">
           <div><kbd>WASD</kbd> Move</div>
@@ -50,7 +50,7 @@
     <div id="hud" class="hidden">
       <div class="hud-top-left">
         <div id="hud-night" class="night-tag">NIGHT 1 / 5</div>
-        <div id="hud-clock" class="clock">2:56 AM</div>
+        <div id="hud-clock" class="clock">10:15 PM</div>
         <div class="meta-row">
           <span id="hud-room">Hallway</span>
           <span class="dot">•</span>
@@ -58,9 +58,9 @@
           <span class="dot">•</span>
           <span>House <strong id="hud-integrity">100%</strong></span>
           <span class="dot">•</span>
-          <span>Mimics <strong id="hud-mimics">2/5</strong></span>
+          <span>Mimics <strong id="hud-mimics">2/6</strong></span>
         </div>
-        <div id="hud-power" class="badge badge-ok">POWER ON</div>
+        <div style="display:flex;gap:6px;align-items:center;"><div id="hud-power" class="badge badge-ok">POWER ON</div><div id="hud-lull" class="badge badge-lull hidden">QUIET LULL</div></div>
 
         <!-- Compact Inventory Pills -->
         <div id="inventory-bar" class="inv-bar">
@@ -110,6 +110,7 @@
 
       <div id="crosshair"></div>
 
+      <div id="hour-banner" class="hour-banner hidden"><div id="hour-banner-title">10:00 PM — EVENING</div><div id="hour-banner-sub"></div></div>
       <div id="status-toast" class="toast hidden"></div>
 
       <div id="interact-prompt" class="interact hidden">
@@ -152,16 +153,29 @@
       </div>
     </div>
 
-    <!-- Toggleable Phone SMS Overlay [P] -->
+    <!-- Toggleable Phone Overlay [P]: SMS, Live Security Cam & Mimic Notes -->
     <div id="phone-overlay" class="overlay hidden">
       <div class="phone-device">
         <div class="phone-device-top">
-          <span>2:56 AM</span>
+          <span id="phone-clock">10:15 PM</span>
           <span class="phone-notch"></span>
-          <span>5G • 74%</span>
+          <span id="phone-bat">5G • 100%</span>
         </div>
-        <div class="phone-device-header">MESSAGES</div>
-        <div id="phone-thread" class="phone-thread"></div>
+        <div class="phone-tabs">
+          <button type="button" class="phone-tab active" data-ptab="messages">SMS</button>
+          <button type="button" class="phone-tab" data-ptab="camera">CAM</button>
+          <button type="button" class="phone-tab" data-ptab="notes">NOTES</button>
+        </div>
+        <div id="phone-panel-messages">
+          <div id="phone-thread" class="phone-thread"></div>
+        </div>
+        <div id="phone-panel-camera" class="hidden">
+          <canvas id="phone-cam-canvas" width="264" height="168" class="phone-cam-canvas"></canvas>
+          <div id="phone-cam-status" class="phone-cam-status">PORCH / HALL CAM • LIVE</div>
+        </div>
+        <div id="phone-panel-notes" class="hidden">
+          <div id="phone-notes-list" class="phone-thread"></div>
+        </div>
         <button id="btn-phone-close" class="btn-skip-prep" type="button" style="width:100%;margin-top:10px;">Close Phone [P / Esc]</button>
       </div>
     </div>
@@ -171,6 +185,7 @@
       <div class="keypad-card">
         <div class="keypad-title">FRONT DOOR KEYPAD</div>
         <div id="keypad-display" class="keypad-display">_ _ _ _</div>
+        <div id="keypad-status" class="keypad-status hidden">VERIFYING…</div>
         <div class="keypad-grid">
           <button type="button" data-key="1">1</button>
           <button type="button" data-key="2">2</button>
@@ -186,6 +201,21 @@
           <button type="button" data-key="OK" class="kp-ok">OK</button>
         </div>
         <button id="btn-keypad-close" class="btn-skip-prep" type="button" style="width:100%;margin-top:10px;">Close [Esc]</button>
+      </div>
+    </div>
+
+    <!-- Split Switchboard Circuit Panel (2-of-4 Storm Power Cap) -->
+    <div id="switchboard-overlay" class="overlay hidden">
+      <div class="keypad-card" style="width:300px;">
+        <div class="keypad-title">SWITCHBOARD CIRCUITS</div>
+        <div id="sb-cap-label" class="sb-cap-label">ACTIVE: 2 / 2 (STORM CAP)</div>
+        <div class="sb-grid">
+          <button type="button" data-circuit="living" class="sb-btn">Living Room</button>
+          <button type="button" data-circuit="kitchen" class="sb-btn">Kitchen</button>
+          <button type="button" data-circuit="hallway" class="sb-btn">Hallway</button>
+          <button type="button" data-circuit="exterior" class="sb-btn">Exterior Floodlight</button>
+        </div>
+        <button id="btn-sb-close" class="btn-skip-prep" type="button" style="width:100%;margin-top:10px;">Close [Esc]</button>
       </div>
     </div>
 
@@ -206,6 +236,7 @@
         <p id="end-subtitle" class="subtitle"></p>
         <div class="btn-stack">
           <button id="btn-endless" class="btn-secondary hidden">CONTINUE ENDLESS NIGHT</button>
+          <button id="btn-retry-checkpoint" class="btn-secondary hidden">RETRY FROM HOUR</button>
           <button id="btn-restart" class="btn-primary">PLAY AGAIN [R]</button>
         </div>
       </div>

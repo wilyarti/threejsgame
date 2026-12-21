@@ -756,3 +756,132 @@ kbd {
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
+
+/* Hour Transition Banner */
+.hour-banner {
+  position: absolute;
+  top: 18%;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  padding: 12px 28px;
+  border-radius: 10px;
+  background: rgba(6, 9, 16, 0.88);
+  border: 1px solid rgba(255, 209, 102, 0.48);
+  box-shadow: 0 14px 44px rgba(0, 0, 0, 0.78);
+  pointer-events: none;
+  z-index: 16;
+  animation: fadeBanner 0.35s ease-out;
+}
+@keyframes fadeBanner {
+  from { opacity: 0; transform: translateX(-50%) translateY(-10px); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+#hour-banner-title {
+  font-size: 20px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #fde047;
+}
+#hour-banner-sub {
+  font-size: 12px;
+  color: #cbd5e1;
+  margin-top: 4px;
+}
+
+.badge-lull {
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #7dd3fc;
+}
+
+/* Keypad Unlock Delay Status */
+.keypad-status {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #fde047;
+  margin: -4px 0 10px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: rgba(250, 204, 21, 0.14);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  animation: pulseBeep 0.45s infinite alternate;
+}
+@keyframes pulseBeep {
+  from { opacity: 0.65; }
+  to { opacity: 1.0; }
+}
+
+/* Phone Tabs & Security Cam */
+.phone-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin-bottom: 10px;
+}
+.phone-tab {
+  padding: 5px 0;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #94a3b8;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.phone-tab.active {
+  color: #0f172a;
+  background: #38bdf8;
+  border-color: #7dd3fc;
+}
+.phone-cam-canvas {
+  display: block;
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  background: #040907;
+}
+.phone-cam-status {
+  margin-top: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #6ee7b7;
+  text-align: center;
+}
+.sms-bubble.spoofed {
+  background: rgba(58, 22, 48, 0.85);
+  border-color: rgba(232, 121, 249, 0.55);
+}
+
+/* Switchboard Circuits */
+.sb-cap-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #93c5fd;
+  margin-bottom: 10px;
+}
+.sb-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 7px;
+}
+.sb-btn {
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.85);
+  color: #cbd5e1;
+  font-weight: 700;
+  font-size: 12.5px;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+}
+.sb-btn.on {
+  border-color: #34d399;
+  background: rgba(16, 185, 129, 0.24);
+  color: #a7f3d0;
+}

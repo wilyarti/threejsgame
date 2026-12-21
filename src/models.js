@@ -1069,3 +1069,128 @@ export function buildInteriorDoorMeshes(scene, interiorDoors, textures) {
   }
   return handles;
 }
+
+// Procedural 3D Floating Serpent (MONSTER_SERPENT):
+// Long undulating segmented body hovering mid-air with an eerie pale human-ish face & trailing shadow tendrils.
+export function buildSerpentRig() {
+  const root = new THREE.Group();
+
+  const paleFaceMat = new THREE.MeshStandardMaterial({
+    color: 0xe9e6df,
+    emissive: 0x2a2f3d,
+    emissiveIntensity: 0.42,
+    roughness: 0.38,
+  });
+  const hollowMat = new THREE.MeshBasicMaterial({ color: 0x050609 });
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x161a22,
+    emissive: 0x0c1018,
+    emissiveIntensity: 0.3,
+    roughness: 0.42,
+    metalness: 0.18,
+  });
+  const ribMat = new THREE.MeshStandardMaterial({
+    color: 0x3b4252,
+    roughness: 0.55,
+  });
+  const tendrilMat = new THREE.MeshBasicMaterial({
+    color: 0x090b10,
+    transparent: true,
+    opacity: 0.72,
+  });
+
+  // Pale human-ish staring head/face hovering at eye height
+  const head = new THREE.Group();
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 14), paleFaceMat);
+  skull.scale.set(0.88, 1.18, 0.78);
+  head.add(skull);
+
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), hollowMat);
+  eyeL.position.set(-0.1, 0.06, 0.22);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.1;
+
+  const glintL = new THREE.Mesh(new THREE.SphereGeometry(0.018, 6, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  glintL.position.set(-0.095, 0.075, 0.275);
+  const glintR = glintL.clone();
+  glintR.position.x = 0.105;
+
+  const mouth = makeBox(0.16, 0.028, 0.04, hollowMat, false, false);
+  mouth.position.set(0, -0.14, 0.23);
+
+  const jawHood = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.48, 10), bodyMat);
+  jawHood.rotation.x = Math.PI;
+  jawHood.position.set(0, -0.22, -0.05);
+
+  const faceGlow = new THREE.PointLight(0xd2e2ff, 1.6, 4.2);
+  faceGlow.position.set(0, 0.05, 0.55);
+
+  head.add(eyeL, eyeR, glintL, glintR, mouth, jawHood, faceGlow);
+  root.add(head);
+
+  // 10 undulating trailing body segments
+  const segments = [];
+  for (let i = 0; i < 10; i++) {
+    const t = (i + 1) / 10;
+    const radius = 0.24 * (1 - t * 0.65);
+    const segGroup = new THREE.Group();
+    const core = new THREE.Mesh(new THREE.SphereGeometry(radius, 12, 10), bodyMat);
+    core.scale.set(1.0, 0.85, 1.55);
+    segGroup.add(core);
+    if (i % 2 === 0) {
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.92, radius * 0.16, 6, 10), ribMat);
+      collar.rotation.x = Math.PI * 0.5;
+      segGroup.add(collar);
+    }
+    segGroup.position.set(0, -t * 0.22, -(i + 1) * 0.42);
+    root.add(segGroup);
+    segments.push(segGroup);
+  }
+
+  // Trailing dark shadow tendrils
+  const tendrils = [];
+  for (let i = 0; i < 4; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const td = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.95, 6), tendrilMat);
+    td.rotation.x = -Math.PI * 0.5;
+    td.position.set(side * (0.2 + Math.floor(i / 2) * 0.14), -0.15 - Math.floor(i / 2) * 0.16, -0.55 - i * 0.25);
+    root.add(td);
+    tendrils.push(td);
+  }
+
+  // Dummy pivots so shared renderer rig helpers remain safe
+  const dummy = new THREE.Group();
+  return {
+    root,
+    head,
+    segments,
+    tendrils,
+    leftArmPivot: dummy,
+    rightArmPivot: dummy,
+    leftLegPivot: dummy,
+    rightLegPivot: dummy,
+    faceY: 1.55,
+    isSerpent: true,
+  };
+}
+
+export function buildPhoneOutletMeshes(scene, outlets) {
+  const plateMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45 });
+  const slotMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+  const ledMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+
+  for (let i = 0; i < outlets.length; i++) {
+    const o = outlets[i];
+    const group = new THREE.Group();
+    group.position.set(o.x, 0.85, o.z);
+    const plate = makeBox(0.22, 0.28, 0.06, plateMat, false, false);
+    const s1 = makeBox(0.06, 0.06, 0.08, slotMat, false, false);
+    s1.position.set(-0.04, 0, 0);
+    const s2 = s1.clone();
+    s2.position.x = 0.04;
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), ledMat);
+    led.position.set(0, 0.18, 0.03);
+    group.add(plate, s1, s2, led);
+    scene.add(group);
+  }
+}

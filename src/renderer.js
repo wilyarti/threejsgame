@@ -11,6 +11,8 @@ import {
   PHASE_CHORES,
   PHASE_DELIVERY,
   PHASE_DISHES,
+  PHASE_FIRST_SIGNS,
+  MAX_FOOTPRINTS,
   CAM_OVER_SHOULDER,
   ENTRY_WINDOW,
   ENTRY_BREAKER,
@@ -25,7 +27,7 @@ import {
   SCARE_OPENED_DOOR,
   SCARE_HALLWAY_SILHOUETTE,
 } from './constants.js';
-import { LAMP_DEF } from './houseLayout.js';
+import { LAMP_DEF, PHONE_OUTLETS } from './houseLayout.js';
 import { createTextureBundle } from './textures.js';
 import {
   buildHouseAndYard,
@@ -41,6 +43,8 @@ import {
   buildClownRig,
   buildWendigoRig,
   buildNeighborRig,
+  buildSerpentRig,
+  buildPhoneOutletMeshes,
 } from './models.js';
 import { isEntrySecured } from './state.js';
 
@@ -146,6 +150,27 @@ export function createRendererContext(canvas, state) {
   emergencyLight.position.set(6.5, 2.4, -4.0);
   scene.add(emergencyLight);
 
+  const exteriorFloodLight = new THREE.PointLight(0xdbeafe, 0, 22, 1.4);
+  exteriorFloodLight.position.set(0.0, 3.6, 8.6);
+  scene.add(exteriorFloodLight);
+
+  const footprintMat = new THREE.MeshBasicMaterial({
+    color: 0x1a120b,
+    transparent: true,
+    opacity: 0.58,
+    depthWrite: false,
+  });
+  const footprintGeo = new THREE.CircleGeometry(0.11, 8);
+  footprintGeo.rotateX(-Math.PI * 0.5);
+  const footprintMeshes = [];
+  for (let i = 0; i < MAX_FOOTPRINTS; i++) {
+    const fm = new THREE.Mesh(footprintGeo, footprintMat.clone());
+    fm.scale.set(0.72, 1, 1.38);
+    fm.visible = false;
+    scene.add(fm);
+    footprintMeshes.push(fm);
+  }
+
   const lamps = [];
   for (let i = 0; i < LAMP_DEF.length; i++) {
     const d = LAMP_DEF[i];
@@ -166,7 +191,7 @@ export function createRendererContext(canvas, state) {
     );
     bulb.position.set(d.x, d.y + 0.12, d.z);
     scene.add(bulb);
-    lamps.push({ light, bulb, baseIntensity: d.intensity, baseColor: d.color });
+    lamps.push({ id: d.id, light, bulb, baseIntensity: d.intensity, baseColor: d.color });
   }
 
   const flashlight = new THREE.SpotLight(0xfff1d4, 28, 22, Math.PI / 5.6, 0.6, 1.25);
@@ -184,6 +209,7 @@ export function createRendererContext(canvas, state) {
     buildClownRig(textures),
     buildWendigoRig(),
     buildNeighborRig(),
+    buildSerpentRig(),
   ];
   for (let i = 0; i < monsterRigs.length; i++) scene.add(monsterRigs[i].root);
 
@@ -212,6 +238,8 @@ export function createRendererContext(canvas, state) {
     hemiLight,
     moonLight,
     emergencyLight,
+    exteriorFloodLight,
+    footprintMeshes,
     gunFlashLight,
     lamps,
     flashlight,
@@ -296,6 +324,8 @@ export function renderScene(ctx, state, dt) {
     hemiLight,
     moonLight,
     emergencyLight,
+    exteriorFloodLight,
+    footprintMeshes,
     gunFlashLight,
     lamps,
     flashlight,
@@ -316,7 +346,7 @@ export function renderScene(ctx, state, dt) {
   const isDawn = state.phase === PHASE_WIN || state.phase === PHASE_NIGHT_CLEAR;
 
   rain.lines.visible = !isDawn;
-  if (!isDawn) updateRain(rain, dt, (state.prepActive || state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES) ? 0.22 : state.stormIntensity || 0.5);
+  if (!isDawn) updateRain(rain, dt, (state.prepActive || state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES || state.phase === PHASE_FIRST_SIGNS) ? 0.2 : state.lullActive ? 0.16 : state.stormIntensity || 0.5);
 
   // Subtle floating dust motes indoors
   dust.points.rotation.y = state.simTime * 0.015;
@@ -344,11 +374,39 @@ export function renderScene(ctx, state, dt) {
     gunFlashLight.intensity = 0;
   }
 
+  const circ = state.circuits || { living: true, kitchen: true, hallway: true, exterior: false };
+  const isStormActive = !state.prepActive && state.phase === 1;
+  exteriorFloodLight.intensity = state.powerOn && circ.exterior ? 22 : 0;
+
   for (let i = 0; i < lamps.length; i++) {
     const l = lamps[i];
-    const localFlicker = state.lampFlicker * (0.94 + 0.06 * Math.sin(state.simTime * (8.5 + i * 1.7)));
+    let circuitOn = true;
+    if (isStormActive) {
+      if (l.id === 'lamp_living') circuitOn = Boolean(circ.living);
+      else if (l.id === 'lamp_kitchen') circuitOn = Boolean(circ.kitchen);
+      else if (l.id === 'lamp_hall_s' || l.id === 'lamp_hall_n') circuitOn = Boolean(circ.hallway);
+    }
+    const localFlicker = circuitOn
+      ? state.lampFlicker * (state.lullActive ? 1.0 : (0.94 + 0.06 * Math.sin(state.simTime * (8.5 + i * 1.7))))
+      : 0.03;
     l.light.intensity = l.baseIntensity * localFlicker;
-    l.bulb.material.color.setHex(l.baseColor).multiplyScalar(Math.max(0.18, localFlicker));
+    l.bulb.material.color.setHex(l.baseColor).multiplyScalar(Math.max(0.12, localFlicker));
+  }
+
+  // Sync wet muddy footprint decals leading to disguised furniture
+  const fps = state.footprints || [];
+  for (let i = 0; i < footprintMeshes.length; i++) {
+    const fm = footprintMeshes[i];
+    if (i < fps.length) {
+      const fp = fps[i];
+      fm.visible = true;
+      fm.position.set(fp.x, 0.015, fp.z);
+      fm.rotation.y = fp.rot || 0;
+      const fade = Math.max(0, 1 - fp.age / Math.max(1, fp.maxAge));
+      fm.material.opacity = 0.56 * fade;
+    } else {
+      fm.visible = false;
+    }
   }
 
   // Sync entry points
@@ -503,7 +561,7 @@ export function renderScene(ctx, state, dt) {
       state.breachMonsterKind === m.kind;
 
     const showForHallway = rig.isShadowSTL && isHallwayScare;
-    const isOpening = state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES || state.phase === PHASE_CHORES;
+    const isOpening = state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES || state.phase === PHASE_FIRST_SIGNS || state.phase === PHASE_CHORES;
     const isHiddenDisguise = m.aiState === MSTATE_DISGUISED;
     rig.root.visible = isBreachTarget || showForHallway || (!isOpening && !state.prepActive && m.active && !m.flickerHidden && !isHiddenDisguise);
     if (!rig.root.visible) continue;
@@ -522,6 +580,27 @@ export function renderScene(ctx, state, dt) {
     if (rig.isShadowSTL) {
       updateShadowIntruderAnimation(rig, m, state, isBreachTarget || showForHallway);
       if (!rig.stlLoaded) animateLimbs(rig, m.walkPhase, true);
+    } else if (rig.isSerpent) {
+      rig.root.scale.setScalar(1.0);
+      const t = state.simTime;
+      if (m.gazeLocked) {
+        // Frozen dead still with eerie micro-tremor when stared at
+        rig.root.position.y += Math.sin(t * 42) * 0.008;
+        rig.head.rotation.z = Math.sin(t * 26) * 0.025;
+      } else {
+        // Smooth floating slither undulation when moving
+        rig.root.position.y += Math.sin(t * 2.8) * 0.1;
+        rig.head.rotation.z = Math.sin(t * 3.1) * 0.06;
+        for (let si = 0; si < rig.segments.length; si++) {
+          const seg = rig.segments[si];
+          const phase = t * 5.2 - si * 0.65;
+          seg.position.x = Math.sin(phase) * (0.14 + si * 0.02);
+          seg.position.y = -(si + 1) * 0.022 + Math.cos(phase * 0.7) * 0.06;
+        }
+        for (let ti = 0; ti < rig.tendrils.length; ti++) {
+          rig.tendrils[ti].rotation.z = Math.sin(t * 4.5 + ti * 1.4) * 0.18;
+        }
+      }
     } else {
       rig.root.scale.setScalar(1.0);
       animateLimbs(rig, m.walkPhase, true);

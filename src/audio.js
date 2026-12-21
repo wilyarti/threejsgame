@@ -9,6 +9,7 @@ import {
   PHASE_DELIVERY,
   PHASE_DISHES,
   PHASE_PREP,
+  PHASE_FIRST_SIGNS,
   AUDIO_LOCK,
   AUDIO_BARRICADE,
   AUDIO_SHUTTER,
@@ -43,6 +44,9 @@ import {
   AUDIO_ROOM_SEALED,
   AUDIO_MIMIC_ERUPT,
   AUDIO_WATER_RUN,
+  AUDIO_HOUR_CHIME,
+  AUDIO_SERPENT_HISS,
+  AUDIO_SERPENT_STARE,
 } from './constants.js';
 
 export function createAudioEngine() {
@@ -429,6 +433,47 @@ function dispatchAudioEvent(engine, type, pan, volume, pitch) {
     case AUDIO_WATER_RUN:
       playNoiseBurst(engine, pan, volume * 0.12, 1200, 0.8, 0.22);
       break;
+    case AUDIO_HOUR_CHIME: {
+      const { ctx, masterGain } = engine;
+      const now = ctx.currentTime;
+      [220.0, 277.18, 164.81].forEach((f, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f * pitch, now + idx * 0.32);
+        g.gain.setValueAtTime(0.001, now + idx * 0.32);
+        g.gain.linearRampToValueAtTime(volume * 0.13, now + idx * 0.32 + 0.04);
+        g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.32 + 2.4);
+        osc.connect(g);
+        g.connect(masterGain);
+        osc.start(now + idx * 0.32);
+        osc.stop(now + idx * 0.32 + 2.5);
+      });
+      break;
+    }
+    case AUDIO_SERPENT_HISS:
+      playNoiseBurst(engine, pan, volume * 0.22, 3400 * pitch, 3.2, 0.42, 'bandpass');
+      playNoiseBurst(engine, pan, volume * 0.12, 1900 * pitch, 2.2, 0.35, 'highpass');
+      break;
+    case AUDIO_SERPENT_STARE: {
+      const { ctx, masterGain } = engine;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      const panner = makePanner(ctx, pan);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1480 * pitch, now);
+      osc.frequency.exponentialRampToValueAtTime(1390 * pitch, now + 0.75);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(volume * 0.08, now + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.85);
+      osc.connect(g);
+      g.connect(panner);
+      panner.connect(masterGain);
+      osc.start(now);
+      osc.stop(now + 0.9);
+      break;
+    }
     case AUDIO_WIN_DAWN: {
       const { ctx, masterGain } = engine;
       const now = ctx.currentTime;
@@ -461,10 +506,11 @@ export function updateAudio(engine, state, dt) {
   const now = engine.ctx.currentTime;
   engine.masterGain.gain.setTargetAtTime(state.muted ? 0.0 : 0.72, now, 0.04);
 
-  const isOpening = state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES || state.phase === PHASE_CHORES;
+  const isOpening = state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES || state.phase === PHASE_FIRST_SIGNS || state.phase === PHASE_CHORES;
   const isActivePhase = state.phase === PHASE_PLAYING || isOpening || state.phase === PHASE_PREP;
   const waterMuffle = state.waterRunning ? 0.55 : 1.0;
-  const storm = (isOpening ? 0.14 : state.prepActive ? 0.34 : (state.stormIntensity || 0.5)) * waterMuffle;
+  const lullMult = state.lullActive ? 0.35 : 1.0;
+  const storm = (isOpening ? 0.12 : state.prepActive ? 0.30 : (state.stormIntensity || 0.5)) * waterMuffle * lullMult;
   engine.windGain.gain.setTargetAtTime(0.018 + storm * 0.055, now, 0.25);
   engine.rainGain.gain.setTargetAtTime(0.02 + storm * 0.055, now, 0.25);
   engine.humGain.gain.setTargetAtTime(isActivePhase && state.powerOn ? 0.018 : 0.0, now, 0.15);
@@ -473,7 +519,7 @@ export function updateAudio(engine, state, dt) {
   if (isActivePhase && state.clockStoppedTimer <= 0) {
     const bpm = Math.max(40, state.clockBpm || 60);
     const interval = 60.0 / bpm;
-    const volScale = isOpening ? 0.55 : state.phase === PHASE_PREP ? 0.92 : 1.08;
+    const volScale = (isOpening || state.lullActive) ? 0.5 : state.phase === PHASE_PREP ? 0.88 : 1.04;
     engine.tickAccum += dt;
     if (engine.tickAccum >= interval) {
       engine.tickAccum -= interval;

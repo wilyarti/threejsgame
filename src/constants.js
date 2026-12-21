@@ -4,15 +4,38 @@
 export const FIXED_DT = 1 / 60;
 export const MAX_FRAME_DT = 0.05;
 
-// Night clock: Prep phase runs 3:00 AM -> 3:14 AM, then Storm/Survival runs 3:14 AM -> 6:00 AM
-export const PREP_START_MINUTES = 3 * 60;       // 3:00 AM = 180
-export const NIGHT_START_MINUTES = 3 * 60 + 14; // 3:14 AM = 194
-export const NIGHT_END_MINUTES = 6 * 60;        // 6:00 AM = 360
-export const NIGHT_DURATION_SECONDS = 165;      // 2m 45s per active storm night
+// Hourly stage timeline: 10 PM -> 11 PM -> 12 AM -> 1 AM -> 2 AM -> 3 AM -> 4 AM -> 5 AM -> 6 AM Dawn
+export const HOUR_10PM = 0;
+export const HOUR_11PM = 1;
+export const HOUR_12AM = 2;
+export const HOUR_1AM = 3;
+export const HOUR_2AM = 4;
+export const HOUR_3AM = 5;
+export const HOUR_4AM = 6;
+export const HOUR_5AM = 7;
+export const HOUR_6AM = 8;
+
+export const HOUR_STAGES = [
+  { index: HOUR_10PM, label: '10:00 PM', short: '10 PM', title: 'EVENING', subtitle: 'Check Phone [P] • Accept Delivery • Wash Dishes', startP: -1 },
+  { index: HOUR_11PM, label: '11:00 PM', short: '11 PM', title: 'FIRST SIGNS', subtitle: 'Distant thunder rolls across the yard…', startP: -1 },
+  { index: HOUR_12AM, label: '12:00 AM', short: '12 AM', title: 'LOCKDOWN', subtitle: '60s to grab room keys, gun, tools & batteries', startP: -1 },
+  { index: HOUR_1AM,  label: '1:00 AM',  short: '1 AM',  title: 'TESTING THE HOUSE', subtitle: 'Something circles outside. Keep doors shut.', startP: 0.0 },
+  { index: HOUR_2AM,  label: '2:00 AM',  short: '2 AM',  title: 'TESTING THE HOUSE', subtitle: 'They grow bolder. Watch the shadows.', startP: 0.22 },
+  { index: HOUR_3AM,  label: '3:00 AM',  short: '3 AM',  title: 'PEAK STORM', subtitle: '3:14 AM approaches. Full mimic roster active.', startP: 0.44 },
+  { index: HOUR_4AM,  label: '4:00 AM',  short: '4 AM',  title: 'FALSE CALM', subtitle: 'Uneasy quiet… repair barricades & recharge.', startP: 0.68 },
+  { index: HOUR_5AM,  label: '5:00 AM',  short: '5 AM',  title: 'LAST PUSH', subtitle: 'Hold the house until sunrise!', startP: 0.84 },
+  { index: HOUR_6AM,  label: '6:00 AM',  short: '6 AM',  title: 'DAWN', subtitle: 'You survived the night.', startP: 1.0 },
+];
+
+export const NIGHT_START_MINUTES = 1 * 60;      // 1:00 AM active storm start
+export const NIGHT_END_MINUTES = 6 * 60;        // 6:00 AM dawn
+export const PREP_START_MINUTES = 0;            // 12:00 AM lockdown start
+export const NIGHT_DURATION_SECONDS = 180;      // 3m active survival night across 1 AM -> 6 AM
+export const FIRST_SIGNS_DURATION = 10.0;       // 11 PM eerie calm beat before 12 AM SMS lockdown
 export const MAX_STORY_NIGHTS = 5;
 
 export function getPrepDurationForNight(nightNumber) {
-  return Math.max(30, 60 - (nightNumber - 1) * 7); // 60s, 53s, 46s, 39s, 32s...
+  return Math.max(35, 60 - (nightNumber - 1) * 6); // 60s, 54s, 48s, 42s, 36s...
 }
 
 // Game phases
@@ -21,16 +44,17 @@ export const PHASE_PLAYING = 1;
 export const PHASE_NIGHT_CLEAR = 2;
 export const PHASE_WIN = 3;
 export const PHASE_LOSE = 4;
-export const PHASE_CHORES = 5;     // legacy alias kept for compatibility
-export const PHASE_PREP = 6;       // 60s lockdown scavenge countdown
-export const PHASE_DELIVERY = 7;   // Part 1: gated start until phone code unlocked & delivery accepted
-export const PHASE_DISHES = 8;     // Part 2: wash the dishes until randomized SMS alert triggers lockdown
+export const PHASE_CHORES = 5;       // legacy alias kept for compatibility
+export const PHASE_PREP = 6;         // 12 AM 60s lockdown scavenge countdown
+export const PHASE_DELIVERY = 7;     // 10 PM Part 1: phone code -> keypad -> accept delivery
+export const PHASE_DISHES = 8;       // 10 PM Part 2: wash dishes in kitchen sink
+export const PHASE_FIRST_SIGNS = 9;  // 11 PM: distant thunder, flicker, stray shadow cue
 
 // Camera modes
 export const CAM_FIRST_PERSON = 0;
 export const CAM_OVER_SHOULDER = 1;
 
-// Player physics
+// Player physics (slightly fairer stamina drain)
 export const PLAYER_RADIUS = 0.42;
 export const PLAYER_EYE_HEIGHT = 1.62;
 export const PLAYER_JUMP_VELOCITY = 6.2;
@@ -39,14 +63,31 @@ export const CEILING_HATCH_RANGE = 2.45;
 export const PLAYER_WALK_SPEED = 4.6;
 export const PLAYER_SPRINT_SPEED = 7.4;
 export const PLAYER_MAX_STAMINA = 100;
-export const PLAYER_STAMINA_DRAIN = 28;
-export const PLAYER_STAMINA_REGEN = 18;
+export const PLAYER_STAMINA_DRAIN = 20;
+export const PLAYER_STAMINA_REGEN = 22;
 export const INTERACT_RANGE = 3.2;
 export const INTERIOR_DOOR_RANGE = 2.65;
 export const CHORE_RANGE = 2.6;
 export const PICKUP_RANGE = 2.5;
+export const OUTLET_RANGE = 2.6;
 export const FURNITURE_GRAB_RANGE = 2.65;
 export const FURNITURE_BARRICADE_DIST = 1.75;
+
+// Front door keypad multi-beep unlock delay
+export const KEYPAD_UNLOCK_DELAY = 1.8;
+export const KEYPAD_UNLOCK_BEEPS = 4;
+
+// Split switchboard power cap (choose 2 of 4 circuits during storm)
+export const CIRCUIT_MAX_ACTIVE = 2;
+export const CIRCUIT_KEYS = ['living', 'kitchen', 'hallway', 'exterior'];
+
+// Phone battery drain / recharge
+export const PHONE_CAM_DRAIN_RATE = 5.5;
+export const PHONE_RECHARGE_RATE = 24.0;
+
+// Quiet lull tension director
+export const LULL_MIN_DURATION = 20.0;
+export const LULL_MAX_DURATION = 35.0;
 
 // Exterior safety margin keeping non-breaching monsters outside house walls
 export const MONSTER_EXT_MARGIN = 0.85;
@@ -65,13 +106,14 @@ export const PICKUP_GUN = 3;
 export const PICKUP_AMMO = 4;
 export const PICKUP_KEY = 5;
 
-// Roster of 5 distinct mimic entity archetypes
+// Roster of 6 distinct mimic entity archetypes
 export const MONSTER_EYELESS = 0;
 export const MONSTER_SHADOW = 1;
 export const MONSTER_CLOWN = 2;
 export const MONSTER_ANTLERED = 3;
 export const MONSTER_NEIGHBOR = 4;
-export const MONSTER_COUNT = 5;
+export const MONSTER_SERPENT = 5;
+export const MONSTER_COUNT = 6;
 
 export const MONSTER_DEFS = [
   {
@@ -79,6 +121,7 @@ export const MONSTER_DEFS = [
     name: 'Pale Eyeless Creature',
     introNight: 1,
     tell: 'Smooth pale blank face. No eyes.',
+    rule: 'Hunts sound & bright light — stay quiet and dim flashlight when it listens.',
     pleas: [
       'Please... I lost my glasses in the rain.',
       'Open the door. I just want to see you.',
@@ -91,6 +134,7 @@ export const MONSTER_DEFS = [
     name: 'Shadow Intruder',
     introNight: 2,
     tell: 'Four-armed void silhouette flickering in the dark.',
+    rule: 'Freezes on direct stare — shine your beam straight at it before retreating.',
     pleas: [
       'Look closer at the doorway...',
       'Your hallway light is still on.',
@@ -103,6 +147,7 @@ export const MONSTER_DEFS = [
     name: 'The Mimic Clown',
     introNight: 3,
     tell: 'Wide red grin and a floating red balloon.',
+    rule: 'Baits window peeks — stare too long and it slams glass. Shutters stop it.',
     pleas: [
       'You dropped something out on the grass!',
       'Just crack the window — it stopped raining.',
@@ -115,6 +160,7 @@ export const MONSTER_DEFS = [
     name: 'The Antlered Mimic',
     introNight: 4,
     tell: 'Branching antlers and pale glowing eyes in the fog.',
+    rule: 'Breaks weak furniture fast — stack heavy pieces (sofa/bookshelf/cabinet).',
     pleas: [
       'Help... something hit my car in the storm.',
       'Let me warm up by your hallway.',
@@ -127,11 +173,25 @@ export const MONSTER_DEFS = [
     name: 'The Neighbor Mimic',
     introNight: 1,
     tell: 'Stiff posture in a raincoat. Wrong voice cadence.',
+    rule: 'Verifiable lies — cross-check its claims against your Phone [P] SMS log.',
     pleas: [
       "It's freezing out here, open up!",
       "It's me, I forgot my keys!",
       'Package at the door — just crack it open.',
       'Hey neighbor, can I borrow a flashlight?',
+    ],
+  },
+  {
+    kind: MONSTER_SERPENT,
+    name: 'The Floating Serpent',
+    introNight: 1,
+    tell: 'Long floating segmented body with a pale human-ish face.',
+    rule: 'Moves ONLY when unobserved — back away keeping eyes on it, then deadlock the room.',
+    pleas: [
+      'Don’t turn around.',
+      'Keep looking at me...',
+      'Just blink once.',
+      'I’m right behind your shoulder.',
     ],
   },
 ];
@@ -195,9 +255,13 @@ export const AUDIO_DEADLOCK = 31;
 export const AUDIO_ROOM_SEALED = 32;
 export const AUDIO_MIMIC_ERUPT = 33;
 export const AUDIO_WATER_RUN = 34;
+export const AUDIO_HOUR_CHIME = 35;
+export const AUDIO_SERPENT_HISS = 36;
+export const AUDIO_SERPENT_STARE = 37;
 
 // Limits for flat arrays
 export const MAX_PLAYERS = 4;
 export const MAX_AUDIO_EVENTS = 32;
 export const MAX_ENTRY_POINTS = 8;
 export const MAX_NOISE_PINGS = 8;
+export const MAX_FOOTPRINTS = 48;

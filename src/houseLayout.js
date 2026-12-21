@@ -273,3 +273,9 @@ export function findRoomId(x, z) {
 }
 
 export const CEILING_HATCH_DEF = { x: 0.0, y: 3.28, z: -1.6, w: 1.35, d: 1.35, room: 'Hallway' };
+
+// Phone charging wall outlets (Kitchen & Bedroom)
+export const PHONE_OUTLETS = [
+  { id: 'outlet_kitchen', label: 'Kitchen Outlet', room: 'Kitchen', x: -3.2, z: -5.55 },
+  { id: 'outlet_bedroom', label: 'Bedroom Outlet', room: 'Bedroom', x: 6.95, z: 1.5 },
+];

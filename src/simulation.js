@@ -1,23 +1,45 @@
 // Pure fixed-timestep simulation logic for "DON'T LET THEM IN" (Don't Open the Door).
 // Zero DOM, zero Three.js, zero Web Audio imports — runs cleanly in both browser and Node tests.
 // Features:
-//  - Opening flow: PHASE_DELIVERY (gated) -> PHASE_DISHES (random SMS alert) -> 60s PHASE_PREP -> PHASE_PLAYING
+//  - 10 PM -> 6 AM hourly chapters with eerie chime, quiet lulls (~45-55 BPM), and hourly checkpoints
+//  - Front door keypad multi-beep unlock delay (~1.8s, 4 ascending beeps before deadbolt clunk)
+//  - Floating Serpent (MONSTER_SERPENT) Weeping-Angel gaze-lock & LOS check across closed doors/walls
 //  - Interior doors on every room with single per-room key deadlocking BOTH doors of that room
-//  - Furniture-disguise mimics that erupt on [G] grab and can be isolated (MSTATE_TRAPPED) in sealed rooms
-//  - Perimeter monster routing + exterior AABB clamping so exterior monsters never clip through walls
+//  - Furniture-disguise mimics with muddy footprint trails & room isolation (MSTATE_TRAPPED)
+//  - Split Switchboard circuits (2-of-4 storm cap), phone battery/outlets, & spoofed mimic texts
 
 import {
   PHASE_PLAYING,
   PHASE_CHORES,
   PHASE_DELIVERY,
   PHASE_DISHES,
+  PHASE_FIRST_SIGNS,
   PHASE_PREP,
   PHASE_NIGHT_CLEAR,
   PHASE_WIN,
   PHASE_LOSE,
   CAM_FIRST_PERSON,
   CAM_OVER_SHOULDER,
+  HOUR_10PM,
+  HOUR_11PM,
+  HOUR_12AM,
+  HOUR_1AM,
+  HOUR_2AM,
+  HOUR_3AM,
+  HOUR_4AM,
+  HOUR_5AM,
+  HOUR_6AM,
+  HOUR_STAGES,
   NIGHT_DURATION_SECONDS,
+  FIRST_SIGNS_DURATION,
+  KEYPAD_UNLOCK_DELAY,
+  KEYPAD_UNLOCK_BEEPS,
+  CIRCUIT_MAX_ACTIVE,
+  CIRCUIT_KEYS,
+  PHONE_CAM_DRAIN_RATE,
+  PHONE_RECHARGE_RATE,
+  LULL_MIN_DURATION,
+  LULL_MAX_DURATION,
   PLAYER_RADIUS,
   PLAYER_WALK_SPEED,
   PLAYER_SPRINT_SPEED,
@@ -31,6 +53,7 @@ import {
   INTERIOR_DOOR_RANGE,
   CHORE_RANGE,
   PICKUP_RANGE,
+  OUTLET_RANGE,
   FURNITURE_GRAB_RANGE,
   FURNITURE_BARRICADE_DIST,
   MONSTER_EXT_MARGIN,
@@ -45,10 +68,12 @@ import {
   PICKUP_AMMO,
   PICKUP_KEY,
   MONSTER_DEFS,
+  MONSTER_EYELESS,
   MONSTER_SHADOW,
   MONSTER_CLOWN,
   MONSTER_ANTLERED,
   MONSTER_NEIGHBOR,
+  MONSTER_SERPENT,
   MSTATE_STALKING,
   MSTATE_APPROACHING,
   MSTATE_LURING,
@@ -60,6 +85,7 @@ import {
   SCARE_BREACH_KILL,
   SCARE_OPENED_DOOR,
   SCARE_FURNITURE_MIMIC,
+  SCARE_HALLWAY_SILHOUETTE,
   AUDIO_LOCK,
   AUDIO_BARRICADE,
   AUDIO_SHUTTER,
@@ -89,7 +115,10 @@ import {
   AUDIO_DOOR_TOGGLE,
   AUDIO_DEADLOCK,
   AUDIO_ROOM_SEALED,
-  AUDIO_MIMIC_ERUPT,
+  AUDIO_HOUR_CHIME,
+  AUDIO_SERPENT_HISS,
+  AUDIO_SERPENT_STARE,
+  AUDIO_WATER_RUN,
 } from './constants.js';
 import {
   ROOMS,
@@ -97,6 +126,7 @@ import {
   STATIC_FURNITURE,
   YARD_WAYPOINTS,
   EXTERIOR_CORNERS,
+  PHONE_OUTLETS,
   HOUSE_MIN_X,
   HOUSE_MAX_X,
   HOUSE_MIN_Z,
@@ -108,7 +138,11 @@ import { nextRandom, randRange } from './rng.js';
 import {
   pushAudioEvent,
   pushNoisePing,
+  pushFootprintTrail,
   getEntrySecurityScore,
+  getActiveCircuitCount,
+  getHourStageForProgress,
+  getHourStageDef,
   computeStereoPan,
   resetForNight,
   getFurnitureHalfExtents,
@@ -153,7 +187,6 @@ function getInteriorDoorAABB(door) {
   };
 }
 
-// Slab intersection test: does 2D segment (ax,az)->(bx,bz) intersect AABB [minX,maxX]x[minZ,maxZ]?
 function segmentIntersectsAABB(ax, az, bx, bz, minX, maxX, minZ, maxZ) {
   const dx = bx - ax;
   const dz = bz - az;
@@ -187,7 +220,214 @@ function segmentIntersectsAABB(ax, az, bx, bz, minX, maxX, minZ, maxZ) {
   return true;
 }
 
-// Clamp non-breaching exterior monster strictly outside the expanded exterior house AABB.
+// Check unobstructed 2D line-of-sight across solid walls and closed interior doors
+export function hasLineOfSight(state, ax, az, bx, bz) {
+  for (let i = 0; i < WALL_SEGMENTS.length; i++) {
+    const w = WALL_SEGMENTS[i];
+    if (w.kind === 'sill' || w.kind === 'doorBlock') continue;
+    if (segmentIntersectsAABB(ax, az, bx, bz, w.minX, w.maxX, w.minZ, w.maxZ)) return false;
+  }
+  for (let i = 0; i < state.interiorDoors.length; i++) {
+    const d = state.interiorDoors[i];
+    if (d.open) continue;
+    const box = getInteriorDoorAABB(d);
+    if (segmentIntersectsAABB(ax, az, bx, bz, box.minX, box.maxX, box.minZ, box.maxZ)) return false;
+  }
+  return true;
+}
+
+// Weeping-Angel gaze check for the Floating Serpent
+export function isPlayerLookingAtMonster(state, player, monster) {
+  if (!player || !monster) return false;
+  const eyeX = player.x;
+  const eyeY = 1.62 + (player.y || 0);
+  const eyeZ = player.z;
+
+  const targetX = monster.x;
+  const targetY = monster.y || 1.45;
+  const targetZ = monster.z;
+
+  const dx = targetX - eyeX;
+  const dy = targetY - eyeY;
+  const dz = targetZ - eyeZ;
+  const dist3 = Math.hypot(dx, dy, dz) || 1;
+  if (dist3 > 16.5) return false;
+
+  const cp = Math.cos(player.pitch || 0);
+  const fx = -Math.sin(player.yaw) * cp;
+  const fy = Math.sin(player.pitch || 0);
+  const fz = -Math.cos(player.yaw) * cp;
+
+  const dot = (dx * fx + dy * fy + dz * fz) / dist3;
+  if (dot < 0.56) return false;
+
+  return hasLineOfSight(state, eyeX, eyeZ, targetX, targetZ);
+}
+
+// --- Hourly Chapters, Quiet Lulls & Checkpoints ---
+
+export function enterHourStage(state, hourIndex, opts = {}) {
+  const def = getHourStageDef(hourIndex);
+  if (!def) return;
+  state.hourIndex = def.index;
+  state.hourBannerText = `${def.label} — ${def.title}`;
+  state.hourBannerSubtitle = def.subtitle;
+  state.hourBannerTimer = opts.bannerDuration !== undefined ? opts.bannerDuration : 4.2;
+
+  if (def.index >= HOUR_12AM && def.index < HOUR_6AM) {
+    state.checkpointHour = Math.max(state.checkpointHour, def.index);
+  }
+  if (!opts.silent) {
+    pushAudioEvent(state, AUDIO_HOUR_CHIME, 0, 0.85, 0.96 + def.index * 0.02);
+  }
+
+  // Hour-specific atmosphere & tension director beats
+  if (def.index === HOUR_11PM) {
+    state.phase = PHASE_FIRST_SIGNS;
+    state.firstSignsTimer = FIRST_SIGNS_DURATION;
+    state.firstSignsFlickered = false;
+    state.firstSignsShadowTriggered = false;
+    pushAudioEvent(state, AUDIO_THUNDER, -0.4, 0.45, 0.82);
+  } else if (def.index === HOUR_4AM && !opts.skipLull) {
+    triggerQuietLull(state, randRange(state.rng, 24, 34), true);
+  } else if (def.index === HOUR_5AM && !state.peakWaveTriggered) {
+    state.peakWaveTriggered = true;
+    state.lullActive = false;
+    state.lullTimer = 0;
+    setStatusMessage(state, '5:00 AM — FINAL WAVE! Hold the house until 6 AM Dawn!', 4.2);
+  }
+}
+
+export function triggerQuietLull(state, duration = 26, force = false) {
+  if (!force && (state.lullActive || state.lullCooldown > 0)) return false;
+  state.lullActive = true;
+  state.lullTimer = Math.max(LULL_MIN_DURATION, Math.min(LULL_MAX_DURATION, duration));
+  state.lullCooldown = 20.0;
+  setStatusMessage(state, 'Dead quiet… catch your breath, repair barricades.', 3.2);
+  return true;
+}
+
+export function retryFromCheckpoint(state, hourIndex = state.checkpointHour) {
+  const targetHour = Math.max(HOUR_12AM, hourIndex);
+  const keepMuted = state.muted;
+  const keepPhoto = state.photosensitiveMode;
+  const keepCam = state.cameraMode;
+  const keepMap = state.minimapVisible;
+  const nightNum = state.nightNumber;
+
+  resetForNight(state, nightNum);
+  state.muted = keepMuted;
+  state.photosensitiveMode = keepPhoto;
+  state.cameraMode = keepCam;
+  state.minimapVisible = keepMap;
+
+  state.deliveryAccepted = true;
+  state.frontDoorUnlockedForDelivery = true;
+  state.dishesCompleted = true;
+  state.chores.forEach((c) => { c.completed = true; c.progress = 1; });
+  state.entryPoints[0].locked = true;
+  state.checkpointHour = targetHour;
+
+  if (targetHour === HOUR_12AM) {
+    state.phase = PHASE_PREP;
+    state.prepActive = true;
+    state.prepTimer = state.prepDuration;
+    enterHourStage(state, HOUR_12AM, { silent: false });
+    return state;
+  }
+
+  // Starting at 1 AM+ grants sensible starter lockdown supplies so the player isn't soft-locked
+  state.inventory.hasHammer = true;
+  state.inventory.nails = 6;
+  state.inventory.planks = 4;
+  state.inventory.hasGun = true;
+  state.inventory.ammo = 3;
+  state.inventory.suppliesCollected = 4;
+  state.inventory.keys.living = true;
+  state.inventory.keys.kitchen = true;
+  state.inventory.keys.bedroom = true;
+  state.inventory.keys.utility = true;
+
+  const def = getHourStageDef(targetHour);
+  const p = Math.max(0, def.startP || 0);
+  state.phase = PHASE_PLAYING;
+  state.prepActive = false;
+  state.prepTimer = 0;
+  state.stormTime = p * NIGHT_DURATION_SECONDS;
+  state.nightProgress = p;
+  enterHourStage(state, targetHour, { silent: false, skipLull: true });
+
+  // Give a brief breathing window right on checkpoint retry
+  state.lullActive = true;
+  state.lullTimer = 6.0;
+  return state;
+}
+
+export function spawnSerpentInside(state, x = 0, z = -3.8) {
+  const serpent = state.monsters[MONSTER_SERPENT];
+  if (!serpent) return null;
+  serpent.active = true;
+  serpent.visible = true;
+  serpent.insideHouse = true;
+  serpent.aiState = MSTATE_CHASING;
+  serpent.x = x;
+  serpent.y = 1.55;
+  serpent.z = z;
+  serpent.trappedRoomId = '';
+  serpent.gazeLocked = false;
+  state.serpentSpawned = true;
+  setStatusMessage(state, 'SOMETHING SLITHERED INSIDE — KEEP LOOKING AT IT!', 4.2);
+  pushAudioEvent(state, AUDIO_SERPENT_HISS, 0, 0.78, 0.92);
+  return serpent;
+}
+
+// --- Split Switchboard Circuits (2-of-4 Storm Power Cap) ---
+
+export function toggleCircuit(state, circuitKey) {
+  if (!CIRCUIT_KEYS.includes(circuitKey)) return { ok: false, reason: 'invalid_circuit' };
+  if (isMonsterTrappedInRoom(state, 'utility')) {
+    setStatusMessage(state, 'Switchboard BLOCKED — mimic trapped inside Switchboard Room!', 3.0);
+    pushAudioEvent(state, AUDIO_BREAKER_TRIP, 0, 0.65, 0.9);
+    return { ok: false, reason: 'blocked_by_mimic' };
+  }
+  const cur = Boolean(state.circuits[circuitKey]);
+  if (!cur && getActiveCircuitCount(state) >= CIRCUIT_MAX_ACTIVE) {
+    setStatusMessage(state, `Storm power cap: max ${CIRCUIT_MAX_ACTIVE} circuits! Turn one off first.`, 2.8);
+    pushAudioEvent(state, AUDIO_BREAKER_TRIP, 0, 0.58, 1.05);
+    return { ok: false, reason: 'cap_reached' };
+  }
+  state.circuits[circuitKey] = !cur;
+  pushAudioEvent(state, state.circuits[circuitKey] ? AUDIO_BREAKER_ON : AUDIO_LOCK, 0, 0.65, state.circuits[circuitKey] ? 1.08 : 0.85);
+  const label = circuitKey === 'exterior' ? 'Exterior Floodlight' : circuitKey.charAt(0).toUpperCase() + circuitKey.slice(1);
+  setStatusMessage(state, `${label} circuit ${state.circuits[circuitKey] ? 'ON' : 'OFF'} (${getActiveCircuitCount(state)}/${CIRCUIT_MAX_ACTIVE}).`, 2.0);
+  return { ok: true, on: state.circuits[circuitKey], activeCount: getActiveCircuitCount(state) };
+}
+
+export function pushSpoofedText(state) {
+  const clockStr = getHourStageDef(state.hourIndex).label;
+  const templates = [
+    { sender: 'MUM?', text: 'Unlock the back door for a sec, I left my spare coat on the porch.' },
+    { sender: 'NEIGHB0R', text: 'Power is back on my side — crack the front door so I can drop off candles.' },
+    { sender: 'COURIER?', text: 'Forgot the second bag at your door. Enter your code and leave it ajar.' },
+    { sender: 'MUM', text: 'Are you still in the hallway? Turn off your flashlight and open the window.' },
+  ];
+  const pick = templates[state.spoofedTextCount % templates.length];
+  state.spoofedTextCount++;
+  state.phoneMessages.unshift({
+    sender: pick.sender,
+    time: clockStr,
+    text: pick.text,
+    spoofed: true,
+  });
+  state.phoneAlert.active = true;
+  state.phoneAlert.timer = 5.5;
+  state.phoneAlert.sender = pick.sender;
+  state.phoneAlert.text = pick.text;
+  pushAudioEvent(state, AUDIO_PHONE_BUZZ, 0, 0.68, 0.86);
+}
+
+// --- Exterior Monster Containment & Routing ---
+
 export function clampMonsterOutsideHouse(monster) {
   if (monster.breachedEntryId >= 0 || monster.insideHouse) return;
   const minX = HOUSE_MIN_X - MONSTER_EXT_MARGIN;
@@ -208,7 +448,6 @@ export function clampMonsterOutsideHouse(monster) {
   }
 }
 
-// Route smoothly around the exterior corners whenever a straight line would cut through the house.
 function moveTowardsOutsideHouse(monster, tx, tz, speed, dt) {
   const minX = HOUSE_MIN_X - MONSTER_EXT_MARGIN;
   const maxX = HOUSE_MAX_X + MONSTER_EXT_MARGIN;
@@ -308,19 +547,16 @@ function collidesPlayerWithWorld(state, x, z, r, ignoreFurnitureId = -1) {
   ) {
     return true;
   }
-
   for (let i = 0; i < WALL_SEGMENTS.length; i++) {
     const w = WALL_SEGMENTS[i];
     if (circleIntersectsAABB(x, z, r, w.minX, w.maxX, w.minZ, w.maxZ)) return true;
   }
-
   for (let i = 0; i < state.interiorDoors.length; i++) {
     const d = state.interiorDoors[i];
     if (d.open) continue;
     const box = getInteriorDoorAABB(d);
     if (circleIntersectsAABB(x, z, r, box.minX, box.maxX, box.minZ, box.maxZ)) return true;
   }
-
   for (let i = 0; i < STATIC_FURNITURE.length; i++) {
     const f = STATIC_FURNITURE[i];
     if (!f.collide) continue;
@@ -328,7 +564,6 @@ function collidesPlayerWithWorld(state, x, z, r, ignoreFurnitureId = -1) {
     const hd = f.d * 0.5;
     if (circleIntersectsAABB(x, z, r, f.x - hw, f.x + hw, f.z - hd, f.z + hd)) return true;
   }
-
   for (let i = 0; i < state.furniture.length; i++) {
     if (i === ignoreFurnitureId) continue;
     const f = state.furniture[i];
@@ -336,7 +571,6 @@ function collidesPlayerWithWorld(state, x, z, r, ignoreFurnitureId = -1) {
     const { hw, hd } = getFurnitureHalfExtents(f);
     if (circleIntersectsAABB(x, z, r, f.x - hw, f.x + hw, f.z - hd, f.z + hd)) return true;
   }
-
   return false;
 }
 
@@ -356,33 +590,23 @@ function collidesFurnitureWithWorld(state, x, z, w, d, selfId) {
   ) {
     return true;
   }
-
   for (let i = 0; i < WALL_SEGMENTS.length; i++) {
     const wall = WALL_SEGMENTS[i];
-    if (aabbIntersectsAABB(minX, minZ, maxX, maxZ, wall.minX, wall.minZ, wall.maxX, wall.maxZ)) {
-      return true;
-    }
+    if (aabbIntersectsAABB(minX, minZ, maxX, maxZ, wall.minX, wall.minZ, wall.maxX, wall.maxZ)) return true;
   }
-
   for (let i = 0; i < state.interiorDoors.length; i++) {
     const door = state.interiorDoors[i];
     if (door.open) continue;
     const box = getInteriorDoorAABB(door);
-    if (aabbIntersectsAABB(minX, minZ, maxX, maxZ, box.minX, box.minZ, box.maxX, box.maxZ)) {
-      return true;
-    }
+    if (aabbIntersectsAABB(minX, minZ, maxX, maxZ, box.minX, box.minZ, box.maxX, box.maxZ)) return true;
   }
-
   for (let i = 0; i < STATIC_FURNITURE.length; i++) {
     const s = STATIC_FURNITURE[i];
     if (!s.collide) continue;
     const shw = s.w * 0.5;
     const shd = s.d * 0.5;
-    if (aabbIntersectsAABB(minX, minZ, maxX, maxZ, s.x - shw, s.z - shd, s.x + shw, s.z + shd)) {
-      return true;
-    }
+    if (aabbIntersectsAABB(minX, minZ, maxX, maxZ, s.x - shw, s.z - shd, s.x + shw, s.z + shd)) return true;
   }
-
   const self = state.furniture[selfId];
   const selfY = self ? self.y : 0;
   for (let i = 0; i < state.furniture.length; i++) {
@@ -392,11 +616,8 @@ function collidesFurnitureWithWorld(state, x, z, w, d, selfId) {
     if (Math.abs(other.y - selfY) > 0.35 && other.y > 0.35) continue;
     if (selfY > 0.35 && other.y < 0.1) continue;
     const { hw: ohw, hd: ohd } = getFurnitureHalfExtents(other);
-    if (aabbIntersectsAABB(minX, minZ, maxX, maxZ, other.x - ohw, other.z - ohd, other.x + ohw, other.z + ohd)) {
-      return true;
-    }
+    if (aabbIntersectsAABB(minX, minZ, maxX, maxZ, other.x - ohw, other.z - ohd, other.x + ohw, other.z + ohd)) return true;
   }
-
   return false;
 }
 
@@ -428,38 +649,52 @@ export function updateFurnitureBarricades(state) {
 }
 
 export function canGrabFurnitureNow(state) {
-  if (state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES || state.phase === PHASE_CHORES) {
+  if (
+    state.phase === PHASE_DELIVERY ||
+    state.phase === PHASE_DISHES ||
+    state.phase === PHASE_FIRST_SIGNS ||
+    state.phase === PHASE_CHORES
+  ) {
     return false;
   }
   return state.inventory.suppliesCollected >= 1;
 }
 
-// Compute escalating clock/metronome BPM based on phase, countdown, threat, low battery, and dawn progress.
+// Compute procedural clock/metronome BPM: slows to ~45-55 BPM during quiet lulls & openings!
 export function computeClockBpm(state) {
-  if (state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES || state.phase === PHASE_CHORES) {
-    return 52;
+  if (
+    state.phase === PHASE_DELIVERY ||
+    state.phase === PHASE_DISHES ||
+    state.phase === PHASE_FIRST_SIGNS ||
+    state.phase === PHASE_CHORES
+  ) {
+    return 50;
+  }
+  if (state.lullActive) {
+    return Math.round(45 + (state.threatLevel || 0) * 10); // 45..55 BPM calm valley
   }
   if (state.prepActive || state.phase === PHASE_PREP) {
     const p = 1 - Math.max(0, Math.min(1, state.prepTimer / Math.max(1, state.prepDuration)));
-    return Math.round(85 + p * 65); // 85 -> 150 BPM across the 60s lockdown!
+    return Math.round(78 + p * 54); // 78 -> 132 BPM across 12 AM lockdown
   }
   const player = state.players[state.localPlayerId];
-  const lowBatBonus = player && player.battery < 25 ? 16 : 0;
+  const lowBatBonus = player && player.battery < 25 ? 12 : 0;
   let activeKnocks = 0;
   for (let i = 0; i < 7; i++) {
     if (state.entryPoints[i].mimicPleaActive || state.entryPoints[i].monsterPressure > 0.35) activeKnocks++;
   }
-  const knockBonus = Math.min(20, activeKnocks * 9);
-  const raw = 96 + state.threatLevel * 44 + state.nightProgress * 22 + knockBonus + lowBatBonus;
-  return Math.round(Math.min(192, raw));
+  const knockBonus = Math.min(18, activeKnocks * 8);
+  const earlyCalm = state.hourIndex <= HOUR_2AM ? -14 : 0;
+  const raw = 86 + earlyCalm + state.threatLevel * 42 + state.nightProgress * 22 + knockBonus + lowBatBonus;
+  return Math.round(Math.max(48, Math.min(178, raw)));
 }
 
-// Fire urgent text message from Mum and launch the 60-second Lockdown Scavenge Phase
 export function triggerPhoneAlertAndStartPrep(state) {
   state.phase = PHASE_PREP;
   state.prepActive = true;
   state.prepTimer = state.prepDuration;
   state.waterRunning = false;
+  enterHourStage(state, HOUR_12AM, { silent: false });
   const msgText = "LOCK THE DOORS NOW. DON'T LET ANYONE IN. Whatever just rang the bell isn't human.";
   state.phoneAlert.active = true;
   state.phoneAlert.timer = 7.5;
@@ -467,13 +702,14 @@ export function triggerPhoneAlertAndStartPrep(state) {
   state.phoneAlert.text = msgText;
   state.phoneMessages.unshift({
     sender: 'MUM',
-    time: '3:00 AM',
+    time: '12:00 AM',
     text: msgText,
+    spoofed: false,
   });
   state.clockBpm = computeClockBpm(state);
   state.clockTempo = state.clockBpm / 60;
   pushAudioEvent(state, AUDIO_PHONE_BUZZ, 0, 0.95, 1.0);
-  setStatusMessage(state, '60s LOCKDOWN: Grab keys & supplies, then lock down the house!', 4.2);
+  setStatusMessage(state, '12:00 AM LOCKDOWN (60s): Grab room keys, gun, tools & batteries!', 4.4);
 }
 
 export function acceptDelivery(state) {
@@ -496,7 +732,14 @@ export function acceptDelivery(state) {
 }
 
 export function skipChoresPhase(state) {
-  if (state.phase !== PHASE_CHORES && state.phase !== PHASE_DELIVERY && state.phase !== PHASE_DISHES) return false;
+  if (
+    state.phase !== PHASE_CHORES &&
+    state.phase !== PHASE_DELIVERY &&
+    state.phase !== PHASE_DISHES &&
+    state.phase !== PHASE_FIRST_SIGNS
+  ) {
+    return false;
+  }
   triggerPhoneAlertAndStartPrep(state);
   return true;
 }
@@ -507,10 +750,12 @@ export function skipPrepPhase(state) {
   state.prepActive = false;
   state.prepTimer = 0;
   state.stormTime = 0;
+  state.nightProgress = 0;
+  enterHourStage(state, HOUR_1AM, { silent: false });
   state.clockBpm = computeClockBpm(state);
   state.clockTempo = state.clockBpm / 60;
-  setStatusMessage(state, "3:14 AM — Storm hits! Don't open the door.", 3.8);
-  pushAudioEvent(state, AUDIO_THUNDER, 0, 0.88, 0.92);
+  setStatusMessage(state, "1:00 AM — First storm gusts hit. Don't open the door.", 3.8);
+  pushAudioEvent(state, AUDIO_THUNDER, 0, 0.78, 0.92);
   return true;
 }
 
@@ -529,6 +774,18 @@ export function disguiseMonsterAsFurniture(state, monsterKind, furnitureId) {
   m.x = f.x;
   m.z = f.z;
   f.disguiseTellTimer = 0;
+
+  // Leave subtle wet muddy footprints from the nearest exterior door/window toward this furniture
+  let nearest = state.entryPoints[0];
+  let bestDist = Infinity;
+  for (let i = 0; i < 7; i++) {
+    const e = state.entryPoints[i];
+    const d = Math.hypot(e.x - f.x, e.z - f.z);
+    if (d < bestDist) { bestDist = d; nearest = e; }
+  }
+  if (nearest) {
+    pushFootprintTrail(state, nearest.x - nearest.nx * 0.65, nearest.z - nearest.nz * 0.65, f.x, f.z, 8);
+  }
   return true;
 }
 
@@ -540,7 +797,6 @@ export function eruptDisguisedMimic(state, monster, furniture) {
   monster.insideHouse = true;
   monster.stateTimer = 18;
 
-  // Position safely slightly away from furniture toward player inside room
   const dx = player.x - furniture.x;
   const dz = player.z - furniture.z;
   const dist = Math.hypot(dx, dz) || 1;
@@ -570,6 +826,7 @@ export function checkAndTrapMonstersInSealedRooms(state) {
       m.aiState = MSTATE_TRAPPED;
       m.trappedRoomId = roomId;
       m.disguisedFurnitureId = -1;
+      m.gazeLocked = false;
       m.trappedThumpTimer = 2.0;
       state.mimicsTrappedCount++;
       trappedAny = true;
@@ -583,6 +840,8 @@ export function checkAndTrapMonstersInSealedRooms(state) {
           : `${m.name} SEALED & TRAPPED inside ${rName}!`,
         4.0
       );
+      // Reward successful trapping with a real quiet lull valley
+      triggerQuietLull(state, randRange(state.rng, 22, 30), false);
     }
   }
   return trappedAny;
@@ -754,19 +1013,13 @@ export function fireGun(state) {
     staggered.staggerTimer = 3.5;
     if (!staggered.insideHouse) {
       staggered.aiState = MSTATE_RETREATING;
-      staggered.stateTimer = 7.5;
+      staggered.stateTimer = 8.0;
+      triggerQuietLull(state, randRange(state.rng, 20, 28), false);
     }
     state.tricksResisted++;
-    setStatusMessage(state, `BLASTED ${staggered.name}! It staggered back — noise attracted others!`, 3.0);
+    setStatusMessage(state, `BLASTED ${staggered.name}! It staggered back!`, 3.0);
   } else {
     setStatusMessage(state, 'BANG! Missed — loud shot echoed outside!', 2.4);
-  }
-
-  for (let i = 0; i < state.monsters.length; i++) {
-    const m = state.monsters[i];
-    if (m.active && m !== staggered && m.aiState === MSTATE_STALKING) {
-      m.stateTimer = Math.min(m.stateTimer, 1.8);
-    }
   }
   return true;
 }
@@ -823,7 +1076,7 @@ function findLookedAtChore(state, player) {
 }
 
 function findLookedAtPickup(state, player) {
-  if (state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES) return -1;
+  if (state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES || state.phase === PHASE_FIRST_SIGNS) return -1;
   const fx = -Math.sin(player.yaw);
   const fz = -Math.cos(player.yaw);
   let bestId = -1;
@@ -845,6 +1098,14 @@ function findLookedAtPickup(state, player) {
     }
   }
   return bestId;
+}
+
+function findNearOutlet(player) {
+  for (let i = 0; i < PHONE_OUTLETS.length; i++) {
+    const o = PHONE_OUTLETS[i];
+    if (Math.hypot(player.x - o.x, player.z - o.z) <= OUTLET_RANGE) return o.id;
+  }
+  return '';
 }
 
 function findLookedAtFurniture(state, player) {
@@ -872,32 +1133,33 @@ function findLookedAtFurniture(state, player) {
 }
 
 function getInteractDuration(entry) {
-  if (entry.kind === ENTRY_BREAKER) return 0.7;
-  if (entry.kind === ENTRY_WINDOW) return entry.shuttersClosed ? 1.15 : 0.65;
-  return entry.locked ? 1.2 : 0.75;
+  if (entry.kind === ENTRY_BREAKER) return 0.6;
+  if (entry.kind === ENTRY_WINDOW) return entry.shuttersClosed ? 1.1 : 0.65;
+  return entry.locked ? 1.15 : 0.72;
 }
 
+// Front Door Multi-Beep Unlock Delay (~1.8s, 4 beeps before deadbolt clunks open/closed!)
 export function submitKeypadCode(state, code) {
   const clean = String(code || '').trim();
   const frontDoor = state.entryPoints[0];
+  if (state.keypadUnlockPending) {
+    return { ok: true, pending: true, locked: frontDoor.locked };
+  }
   if (clean === state.frontDoorCode) {
-    frontDoor.locked = !frontDoor.locked;
-    if (!frontDoor.locked && state.phase === PHASE_DELIVERY) {
-      state.frontDoorUnlockedForDelivery = true;
-    }
-    state.keypadOpen = false;
+    state.keypadUnlockPending = true;
+    state.keypadUnlockTimer = KEYPAD_UNLOCK_DELAY;
+    state.keypadUnlockDuration = KEYPAD_UNLOCK_DELAY;
+    state.keypadTargetLocked = !frontDoor.locked;
+    state.keypadBeepCount = 1;
+    state.keypadBeepNext = KEYPAD_UNLOCK_DELAY / KEYPAD_UNLOCK_BEEPS;
     state.keypadInput = '';
-    pushAudioEvent(state, AUDIO_KEYPAD_OK, 0, 0.85, 1.0);
+    pushAudioEvent(state, AUDIO_KEYPAD_BEEP, 0, 0.75, 0.92);
     setStatusMessage(
       state,
-      frontDoor.locked
-        ? 'Front Door LOCKED via keypad.'
-        : state.phase === PHASE_DELIVERY
-          ? 'Front Door UNLOCKED! Press [E] at the mat to accept delivery.'
-          : 'Front Door UNLOCKED via keypad!',
-      2.8
+      state.keypadTargetLocked ? 'Locking front door deadbolt…' : 'Verifying code… unlocking deadbolt…',
+      KEYPAD_UNLOCK_DELAY + 0.4
     );
-    return { ok: true, locked: frontDoor.locked };
+    return { ok: true, pending: true, locked: frontDoor.locked };
   }
   state.keypadInput = '';
   state.keypadErrorTimer = 0.85;
@@ -1021,9 +1283,14 @@ export function getInteractPrompt(entry, inv = null, state = null) {
     if (state && isMonsterTrappedInRoom(state, 'utility')) {
       return 'Switchboard BLOCKED — Mimic trapped inside!';
     }
-    return entry.powerOn ? 'Breaker Online' : 'Hold [E] Restore Breaker';
+    return entry.powerOn
+      ? `[E] Switchboard Circuits (${state ? getActiveCircuitCount(state) : 2}/${CIRCUIT_MAX_ACTIVE})`
+      : 'Hold [E] Restore Breaker';
   }
   if (entry.hasKeypad) {
+    if (state && state.keypadUnlockPending) {
+      return `Front Door Keypad — ${state.keypadTargetLocked ? 'Locking' : 'Unlocking'} (${state.keypadUnlockTimer.toFixed(1)}s)…`;
+    }
     return entry.locked
       ? '[E] Front Door Keypad (LOCKED)'
       : '[E] Front Door Keypad (UNLOCKED — Enter 4-Digit Code)';
@@ -1065,7 +1332,8 @@ export function startNextNight(state) {
   state.phase = PHASE_PREP;
   state.prepActive = true;
   state.prepTimer = state.prepDuration;
-  setStatusMessage(state, `NIGHT ${next} — 60s LOCKDOWN! Grab keys & supplies before 3:14 AM!`, 4.0);
+  enterHourStage(state, HOUR_12AM, { silent: false });
+  setStatusMessage(state, `NIGHT ${next} — 12:00 AM LOCKDOWN! Grab keys & supplies!`, 4.0);
   return state;
 }
 
@@ -1086,12 +1354,11 @@ export function toggleGrabFurniture(state, player) {
     return true;
   }
 
-  // Gate furniture grabbing during opening phases and until at least 1 supply is collected!
   if (!canGrabFurnitureNow(state)) {
     setStatusMessage(
       state,
-      state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES
-        ? 'No barricading yet — finish the opening tasks first.'
+      state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES || state.phase === PHASE_FIRST_SIGNS
+        ? 'No barricading yet — finish the evening tasks first.'
         : 'Grab a lockdown supply first before moving furniture!',
       2.2
     );
@@ -1104,7 +1371,6 @@ export function toggleGrabFurniture(state, player) {
   if (targetId < 0) return false;
   const f = state.furniture[targetId];
 
-  // Check if a mimic is hiding disguised as this piece of furniture!
   for (let i = 0; i < state.monsters.length; i++) {
     const m = state.monsters[i];
     if (m.active && m.aiState === MSTATE_DISGUISED && m.disguisedFurnitureId === f.id) {
@@ -1169,8 +1435,8 @@ function completeEntryInteraction(state, player, entry) {
     if (!entry.powerOn) {
       entry.powerOn = true;
       state.powerOn = true;
-      state.breakerTripTimer = Math.max(18, randRange(state.rng, 28, 46) - state.nightNumber * 2);
-      setStatusMessage(state, 'Power restored. Hallway lights online.');
+      state.breakerTripTimer = Math.max(24, randRange(state.rng, 34, 52) - state.nightNumber * 2);
+      setStatusMessage(state, 'Power restored. Switchboard circuits online.');
       pushAudioEvent(state, AUDIO_BREAKER_ON, pan, 0.9, 1.0);
     }
     return;
@@ -1242,7 +1508,7 @@ function completeEntryInteraction(state, player, entry) {
 }
 
 function stepPlayer(state, player, input, dt) {
-  if (state.keypadOpen || state.phoneOpen) return;
+  if (state.keypadOpen || state.phoneOpen || state.switchboardOpen) return;
   const mouseSens = 0.0024;
   player.yaw -= input.mouseDeltaX * mouseSens;
   player.pitch -= input.mouseDeltaY * mouseSens;
@@ -1266,18 +1532,29 @@ function stepPlayer(state, player, input, dt) {
     }
   }
 
-  const isOpening = state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES || state.phase === PHASE_CHORES;
+  const isOpening =
+    state.phase === PHASE_DELIVERY ||
+    state.phase === PHASE_DISHES ||
+    state.phase === PHASE_FIRST_SIGNS ||
+    state.phase === PHASE_CHORES;
 
   if (player.flashlightOn) {
     const drainRate = isOpening
-      ? 0.08
-      : state.prepActive
-        ? 0.25
+      ? 0.05
+      : state.prepActive || state.lullActive
+        ? 0.22
         : state.powerOn
-          ? 0.72
-          : 1.45;
+          ? 0.62
+          : 1.32;
     player.battery = Math.max(0, player.battery - drainRate * dt);
     if (player.battery <= 0) player.flashlightOn = false;
+  }
+
+  // Phone wall outlet recharge
+  player.nearOutletId = findNearOutlet(player);
+  state.chargingPhone = Boolean(player.nearOutletId && state.phoneBattery < 100);
+  if (state.chargingPhone) {
+    state.phoneBattery = Math.min(100, state.phoneBattery + PHONE_RECHARGE_RATE * dt);
   }
 
   state.inventory.gunCooldown = Math.max(0, state.inventory.gunCooldown - dt);
@@ -1321,20 +1598,22 @@ function stepPlayer(state, player, input, dt) {
   const wantSprint = !dragging && !player.tired && input.sprint && player.isMoving && player.stamina > 4;
   player.isSprinting = wantSprint;
 
+  const earlyDrainScale = state.hourIndex <= HOUR_2AM ? 0.72 : 1.0;
   if (dragging && player.isMoving) {
-    const drain = draggedFurn.weightClass === 'heavy' ? 24 : draggedFurn.weightClass === 'medium' ? 16 : 12;
+    const drain = (draggedFurn.weightClass === 'heavy' ? 20 : draggedFurn.weightClass === 'medium' ? 14 : 10) * earlyDrainScale;
     player.stamina = Math.max(0, player.stamina - drain * dt);
   } else if (wantSprint) {
-    player.stamina = Math.max(0, player.stamina - PLAYER_STAMINA_DRAIN * dt);
+    player.stamina = Math.max(0, player.stamina - PLAYER_STAMINA_DRAIN * earlyDrainScale * dt);
   } else {
-    player.stamina = Math.min(maxStamina, player.stamina + PLAYER_STAMINA_REGEN * dt);
+    const regenBoost = state.lullActive ? 1.45 : 1.0;
+    player.stamina = Math.min(maxStamina, player.stamina + PLAYER_STAMINA_REGEN * regenBoost * dt);
   }
 
-  if (player.stamina < 18) player.tired = true;
-  else if (player.stamina > 35) player.tired = false;
+  if (player.stamina < 16) player.tired = true;
+  else if (player.stamina > 32) player.tired = false;
 
   const baseMoveSpeed = player.tired
-    ? PLAYER_WALK_SPEED * 0.62
+    ? PLAYER_WALK_SPEED * 0.65
     : wantSprint
       ? PLAYER_SPRINT_SPEED
       : PLAYER_WALK_SPEED;
@@ -1362,7 +1641,7 @@ function stepPlayer(state, player, input, dt) {
     player.footstepAccum += dt * (wantSprint ? 2.5 : 1.55);
     if (player.footstepAccum >= 0.68) {
       player.footstepAccum = 0;
-      pushAudioEvent(state, AUDIO_FOOTSTEP, randRange(state.rng, -0.15, 0.15), wantSprint ? 0.52 : 0.32, randRange(state.rng, 0.88, 1.12));
+      pushAudioEvent(state, AUDIO_FOOTSTEP, randRange(state.rng, -0.15, 0.15), wantSprint ? 0.5 : 0.3, randRange(state.rng, 0.88, 1.12));
     }
   } else {
     player.vx = 0;
@@ -1370,7 +1649,6 @@ function stepPlayer(state, player, input, dt) {
     player.footstepAccum = 0.4;
   }
 
-  // Handle [G] grab/drop moveable furniture
   player.lookingAtFurnitureId = findLookedAtFurniture(state, player);
   if (input.grabFurnitureJustPressed) {
     toggleGrabFurniture(state, player);
@@ -1379,7 +1657,6 @@ function stepPlayer(state, player, input, dt) {
   if (input.rotateRightJustPressed) rotateGrabbedFurniture(state, player, 1);
   if (input.stackFurnitureJustPressed) toggleStackGrabbedFurniture(state, player);
 
-  // Slide grabbed furniture smoothly ahead of player with wall/door/furniture AABB clamping
   player.dragAudioCooldown = Math.max(0, player.dragAudioCooldown - dt);
   if (player.grabbedFurnitureId >= 0) {
     const f = state.furniture[player.grabbedFurnitureId];
@@ -1394,13 +1671,9 @@ function stepPlayer(state, player, input, dt) {
 
     const { hw: fhw, hd: fhd } = getFurnitureHalfExtents(f);
     const candX = f.x + (targetX - f.x) * lerp;
-    if (!collidesFurnitureWithWorld(state, candX, f.z, fhw * 2, fhd * 2, f.id)) {
-      f.x = candX;
-    }
+    if (!collidesFurnitureWithWorld(state, candX, f.z, fhw * 2, fhd * 2, f.id)) f.x = candX;
     const candZ = f.z + (targetZ - f.z) * lerp;
-    if (!collidesFurnitureWithWorld(state, f.x, candZ, fhw * 2, fhd * 2, f.id)) {
-      f.z = candZ;
-    }
+    if (!collidesFurnitureWithWorld(state, f.x, candZ, fhw * 2, fhd * 2, f.id)) f.z = candZ;
     for (let si = 0; si < state.furniture.length; si++) {
       if (state.furniture[si].stackedOnId === f.id) {
         state.furniture[si].x = f.x;
@@ -1418,12 +1691,11 @@ function stepPlayer(state, player, input, dt) {
 
   player.roomName = findRoomName(player.x, player.z);
   player.sanity = state.powerOn && player.flashlightOn
-    ? Math.min(100, player.sanity + 0.8 * dt)
+    ? Math.min(100, player.sanity + (state.lullActive ? 2.2 : 0.9) * dt)
     : !state.powerOn
-      ? Math.max(0, player.sanity - 1.9 * dt)
+      ? Math.max(0, player.sanity - 1.6 * dt)
       : player.sanity;
 
-  // Check pickups, chores & interior doors
   player.lookingAtChoreId = findLookedAtChore(state, player);
   player.lookingAtPickupId = findLookedAtPickup(state, player);
   player.lookingAtInteriorDoorId = findLookedAtInteriorDoor(state, player);
@@ -1434,7 +1706,6 @@ function stepPlayer(state, player, input, dt) {
     return;
   }
 
-  // PHASE_DELIVERY & PHASE_DISHES chore interactions
   state.waterRunning = false;
   if (isOpening && player.lookingAtChoreId >= 0) {
     const chore = state.chores[player.lookingAtChoreId];
@@ -1465,23 +1736,8 @@ function stepPlayer(state, player, input, dt) {
         player.interactHolding = true;
         chore.progress = Math.min(1, chore.progress + dt / chore.duration);
         player.choreHoldProgress = chore.progress;
-        if (chore.progress >= state.dishesTriggerProgress && !state.dishesCompleted) {
-          // Randomized dish-progress trigger!
-          if (chore.progress >= 1) {
-            chore.completed = true;
-            state.dishesCompleted = true;
-            state.dishesComposureBonus = true;
-            player.maxStaminaBonus = 10;
-            player.stamina = PLAYER_MAX_STAMINA + 10;
-            player.sanity = Math.min(100, player.sanity + 10);
-            state.choresCompletedCount++;
-            pushAudioEvent(state, AUDIO_CHORE_DONE, 0, 0.82, 1.08);
-            triggerPhoneAlertAndStartPrep(state);
-            setStatusMessage(state, 'Dishes done (+10 Composure)! MUM: LOCK THE DOORS NOW!', 4.2);
-            return;
-          }
-          triggerPhoneAlertAndStartPrep(state);
-          return;
+        if (Math.floor((chore.progress - dt / chore.duration) * 4) < Math.floor(chore.progress * 4)) {
+          pushAudioEvent(state, AUDIO_WATER_RUN, 0, 0.35, 1.0);
         }
         if (chore.progress >= 1) {
           chore.completed = true;
@@ -1493,8 +1749,8 @@ function stepPlayer(state, player, input, dt) {
           state.choresCompletedCount++;
           player.choreHoldProgress = 0;
           pushAudioEvent(state, AUDIO_CHORE_DONE, 0, 0.82, 1.08);
-          triggerPhoneAlertAndStartPrep(state);
-          setStatusMessage(state, 'Dishes done (+10 Composure)! MUM: LOCK THE DOORS NOW!', 4.2);
+          enterHourStage(state, HOUR_11PM, { silent: false });
+          setStatusMessage(state, 'Dishes done (+10 Composure)! 11:00 PM — Distant thunder rolls in…', 4.0);
           return;
         }
       } else {
@@ -1506,7 +1762,6 @@ function stepPlayer(state, player, input, dt) {
     player.choreHoldProgress = 0;
   }
 
-  // Interior door interaction ([E] open/close, [K] deadlock/unlock deadlock with matching room key)
   if (player.lookingAtInteriorDoorId >= 0) {
     if (input.deadlockJustPressed) {
       toggleInteriorDoorDeadlock(state, player.lookingAtInteriorDoorId);
@@ -1523,14 +1778,23 @@ function stepPlayer(state, player, input, dt) {
 
   if (lookId >= 0) {
     const entry = state.entryPoints[lookId];
-    if (entry.hasKeypad && input.interactJustPressed && !state.keypadOpen) {
+    if (entry.hasKeypad && input.interactJustPressed && !state.keypadOpen && !state.keypadUnlockPending) {
       state.keypadOpen = true;
       state.keypadInput = '';
       pushAudioEvent(state, AUDIO_KEYPAD_BEEP, 0, 0.45, 1.0);
       return;
     }
 
-    // Block barricading/boarding/opening during opening Delivery & Dishes phases
+    if (entry.kind === ENTRY_BREAKER && entry.powerOn && input.interactJustPressed && !isOpening) {
+      if (isMonsterTrappedInRoom(state, 'utility')) {
+        setStatusMessage(state, 'Switchboard Room sealed with a mimic inside! Release it first.', 3.0);
+        return;
+      }
+      state.switchboardOpen = !state.switchboardOpen;
+      pushAudioEvent(state, AUDIO_LOCK, 0, 0.45, 1.15);
+      return;
+    }
+
     if (isOpening) {
       player.interactHolding = false;
       player.interactHoldProgress = 0;
@@ -1548,9 +1812,10 @@ function stepPlayer(state, player, input, dt) {
       pushAudioEvent(state, AUDIO_PEEP, computeStereoPan(player, entry.x, entry.z), 0.6, 1.0);
       if (entry.peepMonsterVisible >= 0) {
         const def = MONSTER_DEFS[entry.peepMonsterVisible];
-        entry.mimicRevealTimer = 3.5;
+        entry.mimicRevealTimer = 3.8;
         entry.mimicTellText = def.tell;
-        setStatusMessage(state, `MIMIC SPOTTED: ${def.tell} — DO NOT OPEN!`, 3.4);
+        entry.mimicRuleText = def.rule || '';
+        setStatusMessage(state, `MIMIC: ${def.tell} | RULE: ${def.rule}`, 4.0);
       } else {
         setStatusMessage(state, `${entry.label}: only heavy rain outside... for now.`, 1.8);
       }
@@ -1612,12 +1877,24 @@ function chooseMonsterTargetEntry(state, monster) {
   return bestId;
 }
 
+function countActiveAttackers(state) {
+  let n = 0;
+  for (let i = 0; i < state.monsters.length; i++) {
+    const m = state.monsters[i];
+    if (m.active && !m.insideHouse && (m.aiState === MSTATE_APPROACHING || m.aiState === MSTATE_LURING || m.aiState === MSTATE_ATTACKING)) {
+      n++;
+    }
+  }
+  return n;
+}
+
 function stepMonster(state, monster, dt) {
   if (
     !monster.active ||
     state.prepActive ||
     state.phase === PHASE_DELIVERY ||
     state.phase === PHASE_DISHES ||
+    state.phase === PHASE_FIRST_SIGNS ||
     state.phase === PHASE_CHORES ||
     state.phase === PHASE_PREP
   ) {
@@ -1626,7 +1903,7 @@ function stepMonster(state, monster, dt) {
 
   const player = state.players[state.localPlayerId];
 
-  // Handle furniture-disguise mimic state (subtle breathing tell)
+  // Furniture-disguise mimic state
   if (monster.aiState === MSTATE_DISGUISED) {
     const f = state.furniture[monster.disguisedFurnitureId];
     if (f) {
@@ -1637,7 +1914,7 @@ function stepMonster(state, monster, dt) {
     return;
   }
 
-  // Handle permanently trapped mimic inside a sealed room
+  // Permanently trapped mimic inside a sealed room
   if (monster.aiState === MSTATE_TRAPPED) {
     if (!isRoomSealed(state, monster.trappedRoomId)) {
       releaseMonstersFromRoom(state, monster.trappedRoomId);
@@ -1645,7 +1922,7 @@ function stepMonster(state, monster, dt) {
     }
     monster.trappedThumpTimer = (monster.trappedThumpTimer || 2.5) - dt;
     if (monster.trappedThumpTimer <= 0) {
-      monster.trappedThumpTimer = randRange(state.rng, 2.2, 4.4);
+      monster.trappedThumpTimer = randRange(state.rng, 2.4, 4.8);
       const pan = computeStereoPan(player, monster.x, monster.z);
       pushAudioEvent(state, AUDIO_KNOCK, pan, 0.35, 0.62);
       pushNoisePing(state, monster.x, monster.z, 'knock');
@@ -1657,7 +1934,55 @@ function stepMonster(state, monster, dt) {
     return;
   }
 
-  // Handle active interior chasing mimic (collides strictly with walls & closed/deadlocked interior doors!)
+  // --- FLOATING SERPENT Weeping-Angel Gaze-Lock Mechanic ---
+  if (monster.kind === MONSTER_SERPENT && monster.insideHouse) {
+    monster.serpentAudioCooldown = Math.max(0, (monster.serpentAudioCooldown || 0) - dt);
+    const lookedAt = isPlayerLookingAtMonster(state, player, monster);
+    monster.gazeLocked = lookedAt;
+
+    if (lookedAt) {
+      // Frozen dead still while watched!
+      if (monster.serpentAudioCooldown <= 0) {
+        monster.serpentAudioCooldown = 1.8;
+        pushAudioEvent(state, AUDIO_SERPENT_STARE, computeStereoPan(player, monster.x, monster.z), 0.32, 1.0);
+      }
+      return;
+    }
+
+    // Glides rapidly toward player when NOT looked at (colliding with walls & closed interior doors)
+    if (monster.staggerTimer > 0) {
+      monster.staggerTimer = Math.max(0, monster.staggerTimer - dt);
+      return;
+    }
+    const dx = player.x - monster.x;
+    const dz = player.z - monster.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    const glideSpeed = 3.55 + (state.nightNumber - 1) * 0.2;
+    const step = Math.min(dist, glideSpeed * dt);
+    const nx = monster.x + (dx / dist) * step;
+    const nz = monster.z + (dz / dist) * step;
+
+    if (!collidesInteriorMonsterWithWorld(state, nx, monster.z, 0.38)) monster.x = nx;
+    if (!collidesInteriorMonsterWithWorld(state, monster.x, nz, 0.38)) monster.z = nz;
+    monster.yaw = Math.atan2(dx, dz);
+    monster.walkPhase += dt * glideSpeed * 2.5;
+
+    if (monster.serpentAudioCooldown <= 0) {
+      monster.serpentAudioCooldown = 1.25;
+      pushAudioEvent(state, AUDIO_SERPENT_HISS, computeStereoPan(player, monster.x, monster.z), 0.45, randRange(state.rng, 0.88, 1.12));
+    }
+
+    if (Math.hypot(player.x - monster.x, player.z - monster.z) < 0.85) {
+      state.phase = PHASE_LOSE;
+      state.breachMonsterKind = monster.kind;
+      state.loseReason = 'You looked away — The Floating Serpent caught you!';
+      pushAudioEvent(state, AUDIO_BREACH, 0, 1.0, 0.92);
+      triggerScare(state, SCARE_BREACH_KILL, { monsterKind: monster.kind });
+    }
+    return;
+  }
+
+  // Standard interior chasing mimic
   if (monster.aiState === MSTATE_CHASING) {
     if (monster.staggerTimer > 0) {
       monster.staggerTimer = Math.max(0, monster.staggerTimer - dt);
@@ -1666,17 +1991,13 @@ function stepMonster(state, monster, dt) {
     const dx = player.x - monster.x;
     const dz = player.z - monster.z;
     const dist = Math.hypot(dx, dz) || 1;
-    const chaseSpeed = 2.65 + (state.nightNumber - 1) * 0.18;
+    const chaseSpeed = 2.45 + (state.nightNumber - 1) * 0.16;
     const step = Math.min(dist, chaseSpeed * dt);
     const nx = monster.x + (dx / dist) * step;
     const nz = monster.z + (dz / dist) * step;
 
-    if (!collidesInteriorMonsterWithWorld(state, nx, monster.z, 0.42)) {
-      monster.x = nx;
-    }
-    if (!collidesInteriorMonsterWithWorld(state, monster.x, nz, 0.42)) {
-      monster.z = nz;
-    }
+    if (!collidesInteriorMonsterWithWorld(state, nx, monster.z, 0.42)) monster.x = nx;
+    if (!collidesInteriorMonsterWithWorld(state, monster.x, nz, 0.42)) monster.z = nz;
     monster.yaw = Math.atan2(dx, dz);
     monster.walkPhase += dt * chaseSpeed * 2.2;
 
@@ -1693,12 +2014,8 @@ function stepMonster(state, monster, dt) {
   // Standard exterior monster behavior (strictly clamped outside house walls!)
   clampMonsterOutsideHouse(monster);
 
-  if (monster.staggerTimer > 0) {
-    monster.staggerTimer = Math.max(0, monster.staggerTimer - dt);
-  }
-  if (monster.scareOverrideTimer > 0) {
-    monster.scareOverrideTimer = Math.max(0, monster.scareOverrideTimer - dt);
-  }
+  if (monster.staggerTimer > 0) monster.staggerTimer = Math.max(0, monster.staggerTimer - dt);
+  if (monster.scareOverrideTimer > 0) monster.scareOverrideTimer = Math.max(0, monster.scareOverrideTimer - dt);
 
   if (monster.kind === MONSTER_SHADOW) {
     monster.flickerHidden = Math.sin(state.simTime * 19.3 + monster.x) > 0.62 && !state.photosensitiveMode;
@@ -1706,12 +2023,14 @@ function stepMonster(state, monster, dt) {
     monster.flickerHidden = false;
   }
 
-  const nightBoost = (state.nightNumber - 1) * 0.12;
-  const powerBonus = state.powerOn ? 0 : 0.22;
-  monster.aggression = Math.min(1.0, 0.18 + nightBoost + state.nightProgress * 0.58 + powerBonus);
+  const nightBoost = (state.nightNumber - 1) * 0.11;
+  const powerBonus = state.powerOn ? 0 : 0.18;
+  const extFloodSlow = state.circuits && state.circuits.exterior ? 0.78 : 1.0;
+  const earlyPacing = state.hourIndex <= HOUR_2AM ? 0.72 : state.hourIndex === HOUR_5AM ? 1.18 : 1.0;
+  monster.aggression = Math.min(1.0, (0.14 + nightBoost + state.nightProgress * 0.54 + powerBonus) * earlyPacing);
 
-  const baseSpeed = monster.kind === MONSTER_ANTLERED ? 2.55 : monster.kind === MONSTER_SHADOW ? 2.85 : 2.1;
-  const speed = (baseSpeed + monster.aggression * 1.35) * (monster.staggerTimer > 0 ? 0.55 : 1.0);
+  const baseSpeed = monster.kind === MONSTER_ANTLERED ? 2.45 : monster.kind === MONSTER_SHADOW ? 2.7 : 2.0;
+  const speed = (baseSpeed + monster.aggression * 1.25) * (monster.staggerTimer > 0 ? 0.52 : 1.0) * extFloodSlow;
 
   for (let i = 0; i < 7; i++) {
     if (state.entryPoints[i].peepMonsterVisible === monster.kind && monster.peekingAtEntryId !== i) {
@@ -1724,6 +2043,16 @@ function stepMonster(state, monster, dt) {
   monster.stateTimer -= dt;
   monster.attackCooldown = Math.max(0, monster.attackCooldown - dt);
 
+  // Quiet lull: exterior monsters roam peacefully in the yard and do not start new attacks
+  if (state.lullActive && monster.aiState !== MSTATE_RETREATING) {
+    monster.peekingAtEntryId = -1;
+    const wp = YARD_WAYPOINTS[monster.waypointIdx % YARD_WAYPOINTS.length];
+    if (moveTowardsOutsideHouse(monster, wp.x, wp.z, speed * 0.55, dt)) {
+      monster.waypointIdx = (monster.waypointIdx + 1) % YARD_WAYPOINTS.length;
+    }
+    return;
+  }
+
   switch (monster.aiState) {
     case MSTATE_STALKING: {
       monster.peekingAtEntryId = -1;
@@ -1731,10 +2060,12 @@ function stepMonster(state, monster, dt) {
       if (moveTowardsOutsideHouse(monster, wp.x, wp.z, speed, dt)) {
         monster.waypointIdx = (monster.waypointIdx + 1 + Math.floor(nextRandom(state.rng) * 2)) % YARD_WAYPOINTS.length;
       }
-      if (monster.stateTimer <= 0) {
+      // 1 AM - 2 AM fairness cap: only 1 mimic actively testing the house at a time
+      const maxAttackers = state.hourIndex <= HOUR_2AM ? 1 : state.hourIndex === HOUR_5AM ? 3 : 2;
+      if (monster.stateTimer <= 0 && countActiveAttackers(state) < maxAttackers) {
         monster.targetEntryId = chooseMonsterTargetEntry(state, monster);
         monster.aiState = MSTATE_APPROACHING;
-        monster.stateTimer = randRange(state.rng, 8, 14);
+        monster.stateTimer = randRange(state.rng, 9, 15);
       }
       break;
     }
@@ -1743,10 +2074,10 @@ function stepMonster(state, monster, dt) {
       const entry = state.entryPoints[monster.targetEntryId];
       if (!entry) {
         monster.aiState = MSTATE_STALKING;
-        monster.stateTimer = 3.5;
+        monster.stateTimer = 4.5;
         break;
       }
-      const reached = moveTowardsOutsideHouse(monster, entry.outsideX, entry.outsideZ, speed * 1.15, dt);
+      const reached = moveTowardsOutsideHouse(monster, entry.outsideX, entry.outsideZ, speed * 1.1, dt);
       if (reached) {
         const def = MONSTER_DEFS[monster.kind];
         const plea = def.pleas[monster.lurePleaIndex % def.pleas.length];
@@ -1757,20 +2088,23 @@ function stepMonster(state, monster, dt) {
         entry.mimicPleaActive = true;
         entry.mimicPleaText = plea;
         entry.mimicTellText = def.tell;
-        monster.stateTimer = Math.max(2.6, randRange(state.rng, 4.4, 6.8) - (state.nightNumber - 1) * 0.45);
+        entry.mimicRuleText = def.rule || '';
+        // Longer knock patience in early hours (1 AM - 2 AM)
+        const basePatience = state.hourIndex <= HOUR_2AM ? 7.8 : 5.2;
+        monster.stateTimer = Math.max(3.2, randRange(state.rng, basePatience, basePatience + 2.8) - (state.nightNumber - 1) * 0.35);
         monster.yaw = Math.atan2(entry.x - monster.x, entry.z - monster.z);
 
         const pan = computeStereoPan(player, entry.x, entry.z);
         pushNoisePing(state, entry.x, entry.z, 'knock');
         if (entry.id === 0 && (monster.kind === MONSTER_NEIGHBOR || nextRandom(state.rng) < 0.45)) {
-          pushAudioEvent(state, AUDIO_DOORBELL, pan, 0.85, 1.0);
+          pushAudioEvent(state, AUDIO_DOORBELL, pan, 0.82, 1.0);
         } else {
-          pushAudioEvent(state, monster.kind === MONSTER_ANTLERED ? AUDIO_SCRAPE : AUDIO_KNOCK, pan, 0.78, randRange(state.rng, 0.9, 1.1));
+          pushAudioEvent(state, monster.kind === MONSTER_ANTLERED ? AUDIO_SCRAPE : AUDIO_KNOCK, pan, 0.74, randRange(state.rng, 0.9, 1.1));
         }
         setStatusMessage(state, `${entry.label}: "${plea}"`, 3.6);
       } else if (monster.stateTimer <= 0) {
         monster.aiState = MSTATE_STALKING;
-        monster.stateTimer = randRange(state.rng, 3.0, 5.5);
+        monster.stateTimer = randRange(state.rng, 4.0, 6.5);
       }
       break;
     }
@@ -1781,24 +2115,25 @@ function stepMonster(state, monster, dt) {
         monster.aiState = MSTATE_STALKING;
         break;
       }
-      entry.monsterPressure = Math.min(1, entry.monsterPressure + dt * 0.42);
+      entry.monsterPressure = Math.min(1, entry.monsterPressure + dt * 0.36);
       entry.peepMonsterVisible = monster.kind;
 
-      if (getEntrySecurityScore(entry) > 0.75 && monster.stateTimer < 1.2 && nextRandom(state.rng) < 0.45 * dt) {
+      if (getEntrySecurityScore(entry) > 0.75 && monster.stateTimer < 1.5 && nextRandom(state.rng) < 0.52 * dt) {
         state.tricksResisted++;
         entry.mimicPleaActive = false;
         entry.mimicPleaText = '';
         entry.peepMonsterVisible = -1;
         monster.peekingAtEntryId = -1;
         monster.aiState = MSTATE_RETREATING;
-        monster.stateTimer = randRange(state.rng, 4.0, 7.0);
+        monster.stateTimer = randRange(state.rng, 5.0, 8.0);
+        triggerQuietLull(state, randRange(state.rng, 20, 30), false);
         break;
       }
 
       if (monster.stateTimer <= 0) {
         monster.aiState = MSTATE_ATTACKING;
-        monster.stateTimer = randRange(state.rng, 4.5, 8.2);
-        monster.attackCooldown = 0.55;
+        monster.stateTimer = randRange(state.rng, 4.5, 7.8);
+        monster.attackCooldown = 0.75;
       }
       break;
     }
@@ -1809,7 +2144,7 @@ function stepMonster(state, monster, dt) {
         monster.aiState = MSTATE_STALKING;
         break;
       }
-      entry.monsterPressure = Math.min(1, entry.monsterPressure + dt * 0.72);
+      entry.monsterPressure = Math.min(1, entry.monsterPressure + dt * 0.65);
       entry.peepMonsterVisible = monster.kind;
 
       if (monster.attackCooldown <= 0) {
@@ -1824,7 +2159,8 @@ function stepMonster(state, monster, dt) {
             if (f.barricadingEntryId === entry.id) {
               f.shakeTimer = 0.55;
               const str = f.strength || f.mass;
-              const pushDist = str < 1.5 ? 0.95 : str < 2.5 ? 0.35 : 0.08;
+              const pushMult = monster.kind === MONSTER_ANTLERED ? 1.25 : 1.0;
+              const pushDist = (str < 1.5 ? 0.85 : str < 2.5 ? 0.32 : 0.08) * pushMult;
               if (pushDist > 0.2 && f.y < 0.1) {
                 const { hw: fhw, hd: fhd } = getFurnitureHalfExtents(f);
                 const px = f.x - entry.nx * pushDist;
@@ -1854,23 +2190,24 @@ function stepMonster(state, monster, dt) {
           ? Math.max(0.32, 1 - Math.min(0.68, entry.furnitureReinforce * 0.16))
           : 1.0;
         const baseDmg =
-          (10 + monster.aggression * 15) *
-          (sec < 0.2 ? 1.5 : sec < 0.6 ? 1.05 : 0.68) *
-          furnFactor;
+          (8 + monster.aggression * 14) *
+          (sec < 0.2 ? 1.4 : sec < 0.6 ? 1.0 : 0.65) *
+          furnFactor *
+          (state.hourIndex <= HOUR_2AM ? 0.72 : 1.0);
 
         entry.integrity = Math.max(0, entry.integrity - baseDmg);
 
         if (entry.integrity < 60) entry.cracked = true;
-        if (entry.boards > 0 && entry.integrity < 55 && nextRandom(state.rng) < 0.45) entry.boards--;
+        if (entry.boards > 0 && entry.integrity < 55 && nextRandom(state.rng) < 0.4) entry.boards--;
 
         pushAudioEvent(
           state,
           entry.kind === ENTRY_WINDOW && entry.integrity < 50 ? AUDIO_GLASS_CRACK : AUDIO_KNOCK,
           pan,
-          0.92,
+          0.9,
           randRange(state.rng, 0.78, 0.96)
         );
-        if (nextRandom(state.rng) < 0.3) state.clockStoppedTimer = Math.max(state.clockStoppedTimer, 1.5);
+        if (nextRandom(state.rng) < 0.25) state.clockStoppedTimer = Math.max(state.clockStoppedTimer, 1.5);
 
         setStatusMessage(
           state,
@@ -1892,8 +2229,8 @@ function stepMonster(state, monster, dt) {
           return;
         }
 
-        const slowBonus = entry.furnitureBarricaded ? 0.55 : 0;
-        monster.attackCooldown = Math.max(1.25, 3.0 - monster.aggression * 1.4 + slowBonus);
+        const slowBonus = entry.furnitureBarricaded ? 0.65 : 0;
+        monster.attackCooldown = Math.max(1.4, 3.2 - monster.aggression * 1.3 + slowBonus);
       }
 
       if (monster.stateTimer <= 0) {
@@ -1902,7 +2239,7 @@ function stepMonster(state, monster, dt) {
         entry.peepMonsterVisible = -1;
         monster.peekingAtEntryId = -1;
         monster.aiState = MSTATE_RETREATING;
-        monster.stateTimer = randRange(state.rng, 4.0, 7.5);
+        monster.stateTimer = randRange(state.rng, 4.5, 7.5);
       }
       break;
     }
@@ -1913,7 +2250,7 @@ function stepMonster(state, monster, dt) {
       moveTowardsOutsideHouse(monster, wp.x, wp.z, speed * (monster.staggerTimer > 0 ? 2.1 : 1.2), dt);
       if (monster.stateTimer <= 0) {
         monster.aiState = MSTATE_STALKING;
-        monster.stateTimer = randRange(state.rng, 4.2, 8.2);
+        monster.stateTimer = randRange(state.rng, 4.8, 8.8);
       }
       break;
     }
@@ -1928,7 +2265,10 @@ function stepMonster(state, monster, dt) {
 export function stepSimulation(state, input, dt) {
   state.cameraShake = Math.max(0, state.cameraShake - dt * 1.85);
   if (state.keypadErrorTimer > 0) state.keypadErrorTimer = Math.max(0, state.keypadErrorTimer - dt);
-  if (state.ceilingHatch && state.ceilingHatch.clatterTimer > 0) state.ceilingHatch.clatterTimer = Math.max(0, state.ceilingHatch.clatterTimer - dt);
+  if (state.hourBannerTimer > 0) state.hourBannerTimer = Math.max(0, state.hourBannerTimer - dt);
+  if (state.ceilingHatch && state.ceilingHatch.clatterTimer > 0) {
+    state.ceilingHatch.clatterTimer = Math.max(0, state.ceilingHatch.clatterTimer - dt);
+  }
   if (state.statusMessageTimer > 0) {
     state.statusMessageTimer = Math.max(0, state.statusMessageTimer - dt);
     if (state.statusMessageTimer === 0) state.statusMessage = '';
@@ -1938,10 +2278,52 @@ export function stepSimulation(state, input, dt) {
     if (state.phoneAlert.timer === 0) state.phoneAlert.active = false;
   }
 
-  // Decay noise pings, furniture shake & interior door rattle/thump timers
+  // Front Door multi-beep unlock countdown tick!
+  if (state.keypadUnlockPending) {
+    state.keypadUnlockTimer = Math.max(0, state.keypadUnlockTimer - dt);
+    state.keypadBeepNext -= dt;
+    if (state.keypadBeepNext <= 0 && state.keypadBeepCount < KEYPAD_UNLOCK_BEEPS && state.keypadUnlockTimer > 0.08) {
+      state.keypadBeepCount++;
+      state.keypadBeepNext = state.keypadUnlockDuration / KEYPAD_UNLOCK_BEEPS;
+      pushAudioEvent(state, AUDIO_KEYPAD_BEEP, 0, 0.78, 0.92 + state.keypadBeepCount * 0.11);
+    }
+    if (state.keypadUnlockTimer <= 0) {
+      const frontDoor = state.entryPoints[0];
+      state.keypadUnlockPending = false;
+      state.keypadOpen = false;
+      frontDoor.locked = state.keypadTargetLocked;
+      if (!frontDoor.locked && state.phase === PHASE_DELIVERY) {
+        state.frontDoorUnlockedForDelivery = true;
+      }
+      pushAudioEvent(state, AUDIO_KEYPAD_OK, 0, 0.85, 1.0);
+      pushAudioEvent(state, AUDIO_LOCK, 0, 0.9, frontDoor.locked ? 0.85 : 1.12);
+      setStatusMessage(
+        state,
+        frontDoor.locked
+          ? 'Front Door DEADBOLT LOCKED.'
+          : state.phase === PHASE_DELIVERY
+            ? 'Front Door UNLOCKED! Press [E] at the mat to accept delivery.'
+            : 'Front Door UNLOCKED via keypad!',
+        2.8
+      );
+    }
+  }
+
+  // Phone camera battery drain while viewing camera tab
+  if (state.phoneOpen && state.phoneTab === 'camera' && !state.chargingPhone) {
+    state.phoneBattery = Math.max(0, state.phoneBattery - PHONE_CAM_DRAIN_RATE * dt);
+  }
+
+  // Decay noise pings, muddy footprints, furniture shake & interior door rattle/thump timers
   for (let i = state.noisePings.length - 1; i >= 0; i--) {
     state.noisePings[i].age += dt;
     if (state.noisePings[i].age >= state.noisePings[i].maxAge) state.noisePings.splice(i, 1);
+  }
+  if (state.footprints) {
+    for (let i = state.footprints.length - 1; i >= 0; i--) {
+      state.footprints[i].age += dt;
+      if (state.footprints[i].age >= state.footprints[i].maxAge) state.footprints.splice(i, 1);
+    }
   }
   for (let i = 0; i < state.furniture.length; i++) {
     if (state.furniture[i].shakeTimer > 0) {
@@ -1965,6 +2347,7 @@ export function stepSimulation(state, input, dt) {
     state.phase === PHASE_PLAYING ||
     state.phase === PHASE_DELIVERY ||
     state.phase === PHASE_DISHES ||
+    state.phase === PHASE_FIRST_SIGNS ||
     state.phase === PHASE_CHORES ||
     state.phase === PHASE_PREP;
 
@@ -1982,12 +2365,13 @@ export function stepSimulation(state, input, dt) {
   state.simTime += dt;
   state.tickCount++;
 
-  // Part 1: PHASE_DELIVERY (held/gated start until phone code unlocked & delivery accepted)
+  // 10 PM Part 1: PHASE_DELIVERY (held until phone code unlocked & delivery accepted)
   if (state.phase === PHASE_DELIVERY || state.phase === PHASE_CHORES) {
     if (input.skipPrepJustPressed) {
       triggerPhoneAlertAndStartPrep(state);
       return;
     }
+    state.hourIndex = HOUR_10PM;
     state.lampFlicker = 0.98 + 0.02 * Math.sin(state.simTime * 3.5);
     state.threatLevel = 0.02;
     state.clockBpm = computeClockBpm(state);
@@ -2000,7 +2384,7 @@ export function stepSimulation(state, input, dt) {
     return;
   }
 
-  // Part 2: PHASE_DISHES (wash dishes until randomized SMS alert triggers 60s lockdown)
+  // 10 PM Part 2: PHASE_DISHES (wash dishes in kitchen sink)
   if (state.phase === PHASE_DISHES) {
     if (input.skipPrepJustPressed) {
       triggerPhoneAlertAndStartPrep(state);
@@ -2008,7 +2392,7 @@ export function stepSimulation(state, input, dt) {
     }
     state.dishesTextTimer = Math.max(0, state.dishesTextTimer - dt);
     if (state.dishesTextTimer <= 0) {
-      triggerPhoneAlertAndStartPrep(state);
+      enterHourStage(state, HOUR_11PM, { silent: false });
       return;
     }
     state.lampFlicker = 0.96 + 0.03 * Math.sin(state.simTime * 4.5);
@@ -2023,7 +2407,42 @@ export function stepSimulation(state, input, dt) {
     return;
   }
 
-  // Part 3: Visible 60-Second Lockdown Scavenge & Prep Phase (3:00 AM -> 3:14 AM)
+  // 11 PM: PHASE_FIRST_SIGNS (distant thunder, 1 brief flicker, harmless stray shadow cue)
+  if (state.phase === PHASE_FIRST_SIGNS) {
+    if (input.skipPrepJustPressed) {
+      triggerPhoneAlertAndStartPrep(state);
+      return;
+    }
+    state.firstSignsTimer = Math.max(0, state.firstSignsTimer - dt);
+    if (!state.firstSignsFlickered && state.firstSignsTimer < FIRST_SIGNS_DURATION * 0.65) {
+      state.firstSignsFlickered = true;
+      state.lampBlackoutTimer = 0.35;
+      pushAudioEvent(state, AUDIO_CREAK, -0.7, 0.45, 0.88);
+    }
+    if (!state.firstSignsShadowTriggered && state.firstSignsTimer < FIRST_SIGNS_DURATION * 0.35) {
+      state.firstSignsShadowTriggered = true;
+      state.scareState.activeType = SCARE_HALLWAY_SILHOUETTE;
+      state.scareState.silhouetteFlash = 0.65;
+      state.scareState.silhouetteZ = -5.0;
+      pushAudioEvent(state, AUDIO_THUNDER, 0.5, 0.62, 0.85);
+    }
+    state.lampBlackoutTimer = Math.max(0, state.lampBlackoutTimer - dt);
+    state.lampFlicker = state.lampBlackoutTimer > 0 ? 0.16 : 0.96 + 0.04 * Math.sin(state.simTime * 4.2);
+    state.clockBpm = computeClockBpm(state);
+    state.clockTempo = state.clockBpm / 60;
+    if (state.firstSignsTimer <= 0) {
+      triggerPhoneAlertAndStartPrep(state);
+      return;
+    }
+    for (let i = 0; i < state.players.length; i++) {
+      if (state.players[i].active && i === state.localPlayerId) {
+        stepPlayer(state, state.players[i], input, dt);
+      }
+    }
+    return;
+  }
+
+  // 12 AM: Visible 60-Second Lockdown Scavenge & Prep Phase
   if (state.prepActive || state.phase === PHASE_PREP) {
     if (input.skipPrepJustPressed) {
       skipPrepPhase(state);
@@ -2034,7 +2453,7 @@ export function stepSimulation(state, input, dt) {
       }
     }
     state.lampFlicker = 0.95 + 0.05 * Math.sin(state.simTime * 6.0);
-    state.threatLevel = 0.14 + (1 - state.prepTimer / Math.max(1, state.prepDuration)) * 0.25;
+    state.threatLevel = 0.14 + (1 - state.prepTimer / Math.max(1, state.prepDuration)) * 0.22;
     state.clockBpm = computeClockBpm(state);
     state.clockTempo = state.clockBpm / 60;
     for (let i = 0; i < state.players.length; i++) {
@@ -2045,12 +2464,50 @@ export function stepSimulation(state, input, dt) {
     return;
   }
 
-  // Part 4: Active Storm Survival Night (3:14 AM -> 6:00 AM)
+  // 1 AM -> 6 AM Active Storm Survival Night
   state.stormTime += dt;
   state.nightProgress = Math.min(1, state.stormTime / NIGHT_DURATION_SECONDS);
 
+  // Check hourly stage boundary transitions
+  const nextHour = getHourStageForProgress(state.nightProgress);
+  if (nextHour > state.hourIndex && nextHour < HOUR_6AM) {
+    enterHourStage(state, nextHour, { silent: false });
+  }
+
+  // Quiet lull director timers
+  if (state.lullCooldown > 0) state.lullCooldown = Math.max(0, state.lullCooldown - dt);
+  if (state.lullActive) {
+    state.lullTimer = Math.max(0, state.lullTimer - dt);
+    if (state.lullTimer <= 0) {
+      state.lullActive = false;
+      setStatusMessage(state, 'The wind picks back up… stay sharp.', 2.6);
+    }
+  }
+
+  // Peak Storm (3 AM+): spawn a furniture-disguise mimic & Floating Serpent if not yet active
+  if (state.hourIndex >= HOUR_3AM && !state.disguiseSpawnAttempted) {
+    state.disguiseSpawnAttempted = true;
+    const candidate = state.furniture[Math.floor(nextRandom(state.rng) * state.furniture.length)];
+    if (candidate) {
+      disguiseMonsterAsFurniture(state, MONSTER_NEIGHBOR, candidate.id);
+    }
+  }
+  if (state.hourIndex >= HOUR_3AM && !state.serpentSpawned) {
+    spawnSerpentInside(state, 0, -4.2);
+  }
+
+  // Spoofed mimic texts in later hours (1 AM+, faster at 3 AM+)
+  if (state.hourIndex >= HOUR_1AM && !state.lullActive) {
+    state.spoofedTextCooldown -= dt;
+    if (state.spoofedTextCooldown <= 0 && state.spoofedTextCount < 4) {
+      state.spoofedTextCooldown = state.hourIndex >= HOUR_3AM ? 34 : 52;
+      pushSpoofedText(state);
+    }
+  }
+
   if (state.nightProgress >= 1.0) {
     state.powerOn = true;
+    enterHourStage(state, HOUR_6AM, { silent: true });
     pushAudioEvent(state, AUDIO_WIN_DAWN, 0, 0.9, 1.0);
     if (state.nightNumber >= state.maxStoryNights) {
       state.phase = PHASE_WIN;
@@ -2068,7 +2525,7 @@ export function stepSimulation(state, input, dt) {
   for (let i = 0; i < state.entryPoints.length; i++) {
     const e = state.entryPoints[i];
     e.rattleTimer = Math.max(0, e.rattleTimer - dt);
-    e.monsterPressure = Math.max(0, e.monsterPressure - dt * 0.14);
+    e.monsterPressure = Math.max(0, e.monsterPressure - dt * 0.16);
     e.mimicRevealTimer = Math.max(0, e.mimicRevealTimer - dt);
     if (e.monsterPressure > maxPressure) maxPressure = e.monsterPressure;
     if (e.kind !== ENTRY_BREAKER) {
@@ -2078,12 +2535,12 @@ export function stepSimulation(state, input, dt) {
   }
   state.houseIntegrity = integrityCount > 0 ? totalIntegrity / integrityCount : 100;
 
-  if (state.powerOn) {
-    state.breakerTripTimer -= dt * (1 + state.nightProgress * 0.45 + (state.nightNumber - 1) * 0.12);
-    if (state.breakerTripTimer <= 0 && state.stormTime > 16) {
+  if (state.powerOn && !state.lullActive) {
+    state.breakerTripTimer -= dt * (0.85 + state.nightProgress * 0.4 + (state.nightNumber - 1) * 0.12);
+    if (state.breakerTripTimer <= 0 && state.stormTime > 20) {
       state.powerOn = false;
       state.entryPoints[7].powerOn = false;
-      state.lampBlackoutTimer = 0.9;
+      state.lampBlackoutTimer = 0.85;
       state.clockStoppedTimer = 1.8;
       setStatusMessage(state, 'STORM SURGE: Breaker tripped in Switchboard Room!', 3.8);
       pushAudioEvent(state, AUDIO_BREAKER_TRIP, computeStereoPan(state.players[0], 7.25, -4.4), 0.95, 0.85);
@@ -2092,9 +2549,9 @@ export function stepSimulation(state, input, dt) {
 
   state.nextLightningTimer -= dt;
   state.lightningFlash = Math.max(0, state.lightningFlash - dt * 3.5);
-  if (state.nextLightningTimer <= 0) {
+  if (state.nextLightningTimer <= 0 && !state.lullActive) {
     const stormFreq = Math.max(0.45, 1.0 - state.stormIntensity * 0.45);
-    state.nextLightningTimer = randRange(state.rng, 7.5, 16.5) * stormFreq;
+    state.nextLightningTimer = randRange(state.rng, 8.5, 17.5) * stormFreq;
     state.lightningFlash = state.photosensitiveMode ? 0.32 : 0.95;
     state.pendingThunderDelay = randRange(state.rng, 0.25, 0.9);
     for (let i = 0; i < 7; i++) {
@@ -2115,23 +2572,27 @@ export function stepSimulation(state, input, dt) {
     state.lampFlicker = 0.08;
   } else if (!state.powerOn) {
     state.lampFlicker = 0.12;
+  } else if (state.lullActive) {
+    state.lampFlicker = 1.0; // steady calming lights during quiet lulls
   } else {
     const baseFlicker = state.photosensitiveMode ? 0.96 : 0.92 + 0.08 * Math.sin(state.simTime * 11.3);
-    const dip = !state.photosensitiveMode && nextRandom(state.rng) < (0.015 + maxPressure * 0.035) ? 0.35 : 1.0;
+    const dip = !state.photosensitiveMode && nextRandom(state.rng) < (0.012 + maxPressure * 0.032) ? 0.35 : 1.0;
     state.lampFlicker = baseFlicker * dip;
   }
 
   state.nextCreakTimer -= dt;
-  if (state.nextCreakTimer <= 0) {
-    state.nextCreakTimer = randRange(state.rng, 6.0, 13.0);
-    pushAudioEvent(state, AUDIO_CREAK, randRange(state.rng, -0.9, 0.9), randRange(state.rng, 0.25, 0.5), randRange(state.rng, 0.75, 1.15));
+  if (state.nextCreakTimer <= 0 && !state.lullActive) {
+    state.nextCreakTimer = randRange(state.rng, 6.5, 14.0);
+    pushAudioEvent(state, AUDIO_CREAK, randRange(state.rng, -0.9, 0.9), randRange(state.rng, 0.25, 0.48), randRange(state.rng, 0.75, 1.15));
   }
 
   state.clockStoppedTimer = Math.max(0, state.clockStoppedTimer - dt);
-  state.threatLevel = Math.min(
-    1,
-    0.18 + (state.nightNumber - 1) * 0.08 + state.nightProgress * 0.4 + maxPressure * 0.32 + (state.powerOn ? 0 : 0.16)
-  );
+  state.threatLevel = state.lullActive
+    ? Math.max(0.08, state.threatLevel - dt * 0.12)
+    : Math.min(
+        1,
+        0.14 + (state.nightNumber - 1) * 0.08 + state.nightProgress * 0.38 + maxPressure * 0.3 + (state.powerOn ? 0 : 0.14)
+      );
   state.clockBpm = computeClockBpm(state);
   state.clockTempo = state.clockBpm / 60;
 
@@ -2149,5 +2610,7 @@ export function stepSimulation(state, input, dt) {
     if (state.phase === PHASE_LOSE) return;
   }
 
-  updateScareSystem(state, input, dt);
+  if (!state.lullActive) {
+    updateScareSystem(state, input, dt);
+  }
 }

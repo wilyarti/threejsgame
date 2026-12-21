@@ -9,7 +9,12 @@ import {
   PHASE_CHORES,
   PHASE_DELIVERY,
   PHASE_DISHES,
+  PHASE_FIRST_SIGNS,
   PHASE_PREP,
+  HOUR_12AM,
+  CIRCUIT_MAX_ACTIVE,
+  MONSTER_COUNT,
+  MONSTER_DEFS,
   PHASE_NIGHT_CLEAR,
   PHASE_WIN,
   PHASE_LOSE,
@@ -25,6 +30,8 @@ import {
   getClockLabel,
   isEntrySecured,
   getActiveMimicCount,
+  getActiveCircuitCount,
+  getHourStageDef,
   hasKeyForInteriorDoor,
   pushAudioEvent,
 } from './state.js';
@@ -35,6 +42,8 @@ import {
   skipChoresPhase,
   skipPrepPhase,
   submitKeypadCode,
+  retryFromCheckpoint,
+  toggleCircuit,
 } from './simulation.js';
 import { createRendererContext, renderScene } from './renderer.js';
 import { renderFloorPlanMinimap } from './minimap.js';
@@ -105,6 +114,23 @@ const tiredTag = document.getElementById('hud-tired');
 const keypadOverlay = document.getElementById('keypad-overlay');
 const keypadDisplay = document.getElementById('keypad-display');
 const btnKeypadClose = document.getElementById('btn-keypad-close');
+const keypadStatus = document.getElementById('keypad-status');
+const hourBanner = document.getElementById('hour-banner');
+const hourBannerTitle = document.getElementById('hour-banner-title');
+const hourBannerSub = document.getElementById('hour-banner-sub');
+const lullBadge = document.getElementById('hud-lull');
+const btnRetryCheckpoint = document.getElementById('btn-retry-checkpoint');
+const phoneClock = document.getElementById('phone-clock');
+const phoneBat = document.getElementById('phone-bat');
+const phonePanelMessages = document.getElementById('phone-panel-messages');
+const phonePanelCamera = document.getElementById('phone-panel-camera');
+const phonePanelNotes = document.getElementById('phone-panel-notes');
+const phoneCamCanvas = document.getElementById('phone-cam-canvas');
+const phoneCamStatus = document.getElementById('phone-cam-status');
+const phoneNotesList = document.getElementById('phone-notes-list');
+const switchboardOverlay = document.getElementById('switchboard-overlay');
+const sbCapLabel = document.getElementById('sb-cap-label');
+const btnSbClose = document.getElementById('btn-sb-close');
 
 const state = createGameState(Date.now() >>> 0, 1);
 const input = createInputState();
@@ -140,6 +166,7 @@ function startGame(nightNumber = 1) {
   titleOverlay.classList.add('hidden');
   nightOverlay.classList.add('hidden');
   endOverlay.classList.add('hidden');
+  btnRetryCheckpoint.classList.add('hidden');
   hud.classList.remove('hidden');
   lockPointerSafe();
 }
@@ -212,7 +239,31 @@ btnPhone.addEventListener('click', togglePhone);
 btnPhoneClose.addEventListener('click', () => {
   state.phoneOpen = false;
 });
+phoneOverlay.querySelectorAll('button[data-ptab]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.phoneTab = btn.dataset.ptab;
+  });
+});
+switchboardOverlay.querySelectorAll('button[data-circuit]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    toggleCircuit(state, btn.dataset.circuit);
+  });
+});
+btnSbClose.addEventListener('click', () => {
+  state.switchboardOpen = false;
+});
+btnRetryCheckpoint.addEventListener('click', () => {
+  unlockAudio(audio);
+  retryFromCheckpoint(state, state.checkpointHour);
+  endOverlay.classList.add('hidden');
+  hud.classList.remove('hidden');
+  lockPointerSafe();
+});
 window.addEventListener('keydown', (e) => {
+  if (state.switchboardOpen && e.key === 'Escape') {
+    state.switchboardOpen = false;
+    return;
+  }
   if (state.phoneOpen && e.key === 'Escape') {
     state.phoneOpen = false;
     return;
@@ -264,6 +315,64 @@ function formatCountdown(seconds) {
   return `${mins}:${rem < 10 ? '0' : ''}${rem}`;
 }
 
+function renderPhoneSecurityCam() {
+  if (!phoneCamCanvas) return;
+  const ctx = phoneCamCanvas.getContext('2d');
+  if (!ctx) return;
+  const w = phoneCamCanvas.width;
+  const h = phoneCamCanvas.height;
+
+  if (state.phoneBattery <= 0.5) {
+    ctx.fillStyle = '#050508';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#ef4444';
+    ctx.font = 'bold 12px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('BATTERY DEAD — CHARGE AT OUTLET', w * 0.5, h * 0.5);
+    phoneCamStatus.textContent = 'OUTLETS: KITCHEN / BEDROOM';
+    return;
+  }
+
+  const floodOn = state.powerOn && state.circuits && state.circuits.exterior;
+  ctx.fillStyle = floodOn ? '#12261e' : '#050c09';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle porch perspective lines
+  ctx.strokeStyle = floodOn ? 'rgba(134,239,172,0.36)' : 'rgba(52,211,153,0.18)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(26, 22, w - 52, h - 44);
+  ctx.beginPath(); ctx.moveTo(0, h - 14); ctx.lineTo(w, h - 14); ctx.stroke();
+
+  // Check if any monster is near Front Door (entry 0) or Porch Window (entry 5)
+  const frontThreat = state.entryPoints[0].peepMonsterVisible >= 0 || state.entryPoints[0].mimicPleaActive;
+  const porchThreat = state.entryPoints[5].peepMonsterVisible >= 0;
+  const anyOutside = frontThreat || porchThreat;
+
+  if (anyOutside) {
+    const sx = frontThreat ? w * 0.5 : w * 0.28;
+    const jitter = Math.sin(state.simTime * 18) * 1.5;
+    ctx.fillStyle = floodOn ? 'rgba(5,10,8,0.95)' : 'rgba(2,5,4,0.96)';
+    ctx.fillRect(sx - 18 + jitter, 52, 36, 78);
+    ctx.beginPath(); ctx.arc(sx + jitter, 42, 14, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(248,113,113,0.85)';
+    ctx.fillRect(sx - 6 + jitter, 39, 3, 3);
+    ctx.fillRect(sx + 3 + jitter, 39, 3, 3);
+    phoneCamStatus.textContent = frontThreat ? '⚠ MOTION DETECTED: FRONT PORCH' : '⚠ MOTION DETECTED: PORCH WINDOW';
+  } else {
+    phoneCamStatus.textContent = floodOn ? 'PORCH CAM • FLOODLIGHT ON • CLEAR' : 'PORCH CAM • NIGHT VISION • CLEAR';
+  }
+
+  // Scanlines & static grain
+  ctx.fillStyle = 'rgba(16, 185, 129, 0.08)';
+  for (let y = 0; y < h; y += 3) {
+    ctx.fillRect(0, y, w, 1);
+  }
+  ctx.fillStyle = 'rgba(110,231,183,0.75)';
+  ctx.font = 'bold 10px ui-monospace, monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('REC ● CAM-01 FRONT PORCH', 8, 14);
+}
+
 function updateHUD() {
   if (state.phase === PHASE_TITLE) {
     hud.classList.add('hidden');
@@ -273,7 +382,7 @@ function updateHUD() {
     return;
   }
 
-  const isOpening = state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES || state.phase === PHASE_CHORES;
+  const isOpening = state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES || state.phase === PHASE_FIRST_SIGNS || state.phase === PHASE_CHORES;
   const isInWorld = state.phase === PHASE_PLAYING || isOpening || state.phase === PHASE_PREP;
   const player = state.players[state.localPlayerId];
   nightBadgeEl.textContent = state.nightNumber > state.maxStoryNights
@@ -284,11 +393,12 @@ function updateHUD() {
     state.prepActive || state.phase === PHASE_PREP,
     state.prepTimer,
     state.prepDuration,
-    isOpening
+    isOpening,
+    state.hourIndex
   );
   roomEl.textContent = player.roomName;
   integrityEl.textContent = `${Math.round(state.houseIntegrity)}%`;
-  mimicsEl.textContent = `${getActiveMimicCount(state)}/5`;
+  mimicsEl.textContent = `${getActiveMimicCount(state)}/${MONSTER_COUNT}`;
 
   let securedCount = 0;
   for (let i = 0; i < 7; i++) {
@@ -316,15 +426,47 @@ function updateHUD() {
   staminaBar.style.width = `${Math.min(100, Math.round(player.stamina))}%`;
   if (tiredTag) tiredTag.classList.toggle('hidden', !player.tired);
 
-  // Toggleable Phone UI [P]
+  // Toggleable Phone UI [P] with SMS, Live Camera & Mimic Notes
   phoneOverlay.classList.toggle('hidden', !state.phoneOpen);
   if (state.phoneOpen) {
-    phoneThread.innerHTML = state.phoneMessages
-      .map((msg) => {
-        const urgent = msg.text.includes('LOCK THE DOORS');
-        return `<div class="sms-bubble${urgent ? ' urgent' : ''}"><div class="sms-meta"><span>${msg.sender}</span><span>${msg.time}</span></div><div class="sms-body">${msg.text}</div></div>`;
-      })
-      .join('');
+    phoneClock.textContent = clockEl.textContent;
+    phoneBat.textContent = `${state.chargingPhone ? '⚡ ' : '5G • '}${Math.round(state.phoneBattery)}%`;
+    phoneOverlay.querySelectorAll('button[data-ptab]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.ptab === state.phoneTab);
+    });
+    phonePanelMessages.classList.toggle('hidden', state.phoneTab !== 'messages');
+    phonePanelCamera.classList.toggle('hidden', state.phoneTab !== 'camera');
+    phonePanelNotes.classList.toggle('hidden', state.phoneTab !== 'notes');
+    if (state.phoneTab === 'messages') {
+      phoneThread.innerHTML = state.phoneMessages
+        .map((msg) => {
+          const urgent = msg.text.includes('LOCK THE DOORS');
+          const cls = urgent ? ' urgent' : msg.spoofed ? ' spoofed' : '';
+          return `<div class="sms-bubble${cls}"><div class="sms-meta"><span>${msg.sender}</span><span>${msg.time}</span></div><div class="sms-body">${msg.text}</div></div>`;
+        })
+        .join('');
+    } else if (state.phoneTab === 'camera') {
+      renderPhoneSecurityCam();
+    } else if (state.phoneTab === 'notes') {
+      phoneNotesList.innerHTML = MONSTER_DEFS.map((d) =>
+        `<div class="sms-bubble"><div class="sms-meta"><span>${d.name}</span><span>${d.introNight === 1 ? 'ANY' : 'N' + d.introNight + '+'}</span></div><div class="sms-body"><strong>Tell:</strong> ${d.tell}<br/><strong>Rule:</strong> ${d.rule}</div></div>`
+      ).join('');
+    }
+  }
+
+  // Switchboard Split Circuits Overlay
+  switchboardOverlay.classList.toggle('hidden', !state.switchboardOpen);
+  if (state.switchboardOpen) {
+    if (document.pointerLockElement) document.exitPointerLock();
+    const act = getActiveCircuitCount(state);
+    sbCapLabel.textContent = `ACTIVE: ${act} / ${CIRCUIT_MAX_ACTIVE} (STORM CAP)`;
+    switchboardOverlay.querySelectorAll('button[data-circuit]').forEach((btn) => {
+      const k = btn.dataset.circuit;
+      const isOn = Boolean(state.circuits && state.circuits[k]);
+      btn.classList.toggle('on', isOn);
+      const name = k === 'exterior' ? 'Exterior Floodlight' : k.charAt(0).toUpperCase() + k.slice(1);
+      btn.innerHTML = `<span>${name}</span><span>${isOn ? 'ON' : 'OFF'}</span>`;
+    });
   }
 
   keypadOverlay.classList.toggle('hidden', !state.keypadOpen);
@@ -333,18 +475,34 @@ function updateHUD() {
     const padded = (state.keypadInput + '____').slice(0, 4).split('').join(' ');
     keypadDisplay.textContent = padded;
     keypadDisplay.classList.toggle('error', state.keypadErrorTimer > 0);
+    if (keypadStatus) {
+      keypadStatus.classList.toggle('hidden', !state.keypadUnlockPending);
+      if (state.keypadUnlockPending) {
+        const dots = '●'.repeat(state.keypadBeepCount) + '○'.repeat(Math.max(0, 4 - state.keypadBeepCount));
+        keypadStatus.textContent = `${state.keypadTargetLocked ? 'LOCKING' : 'UNLOCKING'} ${dots} (${state.keypadUnlockTimer.toFixed(1)}s)`;
+      }
+    }
   }
   sanityBar.style.width = `${Math.round(player.sanity)}%`;
   threatBar.style.width = `${Math.round(state.threatLevel * 100)}%`;
 
   powerBadge.textContent = state.powerOn ? 'POWER ON' : 'POWER OUT';
   powerBadge.className = state.powerOn ? 'badge badge-ok' : 'badge badge-danger';
+  if (lullBadge) lullBadge.classList.toggle('hidden', !state.lullActive);
+  if (hourBanner) {
+    const showBanner = isInWorld && state.hourBannerTimer > 0;
+    hourBanner.classList.toggle('hidden', !showBanner);
+    if (showBanner) {
+      hourBannerTitle.textContent = state.hourBannerText;
+      hourBannerSub.textContent = state.hourBannerSubtitle;
+    }
+  }
 
   // Opening Sequence Checklist (Delivery -> Dishes)
   if (isOpening) {
     choresPanel.classList.remove('hidden');
     if (choresTitle) {
-      choresTitle.textContent = state.phase === PHASE_DELIVERY ? 'STEP 1: DELIVERY' : 'STEP 2: DISHES';
+      choresTitle.textContent = state.phase === PHASE_DELIVERY ? '10 PM • DELIVERY' : state.phase === PHASE_FIRST_SIGNS ? '11 PM • FIRST SIGNS' : '10 PM • DISHES';
     }
     choresList.innerHTML = state.chores
       .map((c) => {
@@ -413,7 +571,7 @@ function updateHUD() {
     const e = state.entryPoints[lookId];
     if (e.mimicPleaActive && e.mimicPleaText) {
       pleaText.textContent = e.mimicRevealTimer > 0 && e.mimicTellText
-        ? `"${e.mimicPleaText}" — [TELL: ${e.mimicTellText}]`
+        ? `"${e.mimicPleaText}" — [${e.mimicTellText}] ${e.mimicRuleText || ''}`
         : `"${e.mimicPleaText}"`;
       pleaText.classList.remove('hidden');
     } else {
@@ -493,6 +651,13 @@ function updateHUD() {
     endTitle.className = 'end-lose';
     endSubtitle.textContent = `${state.loseReason} Night ${state.nightNumber} ended at ${getClockLabel(state.nightProgress, state.prepActive, state.prepTimer, state.prepDuration)}.`;
     btnEndless.classList.add('hidden');
+    if (state.checkpointHour >= HOUR_12AM) {
+      const cpDef = getHourStageDef(state.checkpointHour);
+      btnRetryCheckpoint.textContent = `RETRY FROM ${cpDef.short}`;
+      btnRetryCheckpoint.classList.remove('hidden');
+    } else {
+      btnRetryCheckpoint.classList.add('hidden');
+    }
     endOverlay.classList.remove('hidden');
     nightOverlay.classList.add('hidden');
     if (document.pointerLockElement) document.exitPointerLock();

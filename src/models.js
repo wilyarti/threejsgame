@@ -1,8 +1,8 @@
-// Procedural Roblox-style blocky 3D model builders for "DON'T LET THEM IN".
-// Includes all 5 mimic entity rigs: Pale Eyeless Creature, Shadow Intruder,
-// Mimic Clown, Antlered Mimic, and Neighbor Mimic.
+// Procedural Roblox-style blocky 3D model builders + animated STL Shadow Intruder rig.
+// Flat builder functions — zero deep OOP hierarchies.
 
 import * as THREE from 'three';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { ENTRY_DOOR, ENTRY_WINDOW, ENTRY_HATCH, ENTRY_BREAKER } from './constants.js';
 import {
   WALL_SEGMENTS,
@@ -92,7 +92,6 @@ export function buildEyelessRig() {
   head.position.y = 2.72;
   root.add(head);
 
-  // Faint recessed pale dimples — eerily NO eyes
   const dimpleL = makeBox(0.14, 0.1, 0.04, socketMat, false, false);
   dimpleL.position.set(-0.14, 2.78, 0.27);
   const dimpleR = dimpleL.clone();
@@ -134,56 +133,215 @@ export function buildEyelessRig() {
   return { root, head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot, faceY: 2.72 };
 }
 
+function createShadowShaderMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uBreath: { value: 0.025 },
+      uSway: { value: 0.06 },
+      uHunch: { value: 0.08 },
+      uArmWave: { value: 0.07 },
+      uTwitch: { value: 0.0 },
+      uLightning: { value: 0.0 },
+      uScare: { value: 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uBreath;
+      uniform float uSway;
+      uniform float uHunch;
+      uniform float uArmWave;
+      uniform float uTwitch;
+      uniform float uScare;
+
+      varying vec3 vNormalWorld;
+      varying vec3 vViewDir;
+      varying float vHeight;
+
+      void main() {
+        vec3 p = position;
+        float h = clamp(p.y / 3.4, 0.0, 1.0);
+        vHeight = h;
+
+        // Breathing stretch concentrated in torso/upper chest
+        float breathWave = sin(uTime * 2.1) * uBreath;
+        p.y += breathWave * h * 1.15;
+        p.x *= 1.0 + breathWave * 0.45 * sin(h * 3.14159);
+
+        // Slow unnatural side-to-side sway (weighted strongly toward upper body & head)
+        float h2 = h * h;
+        p.x += sin(uTime * 1.15) * uSway * h2;
+
+        // Predatory forward hunch toward +Z (stronger while stalking / peeking)
+        p.z += h2 * uHunch;
+
+        // Independent eerie wave/twitch on all four outstretched arms
+        float armMask = smoothstep(0.28, 0.85, abs(p.x)) * smoothstep(0.22, 0.72, h);
+        float armSide = sign(p.x);
+        p.y += sin(uTime * 3.2 + p.y * 2.4 + armSide) * uArmWave * armMask;
+        p.z += cos(uTime * 2.5 + p.x * 3.1) * uArmWave * 0.85 * armMask;
+
+        // Head twitch & jerky spasm impulses (peaks on scares / erratic idle)
+        float headMask = smoothstep(0.76, 0.96, h);
+        float spasm = sin(uTime * 37.0) * cos(uTime * 19.0);
+        p.x += spasm * (uTwitch * 0.075 * headMask + uScare * 0.095 * h);
+        p.z += sin(uTime * 43.0) * (uTwitch * 0.04 * headMask + uScare * 0.08 * h);
+
+        vec4 worldPos = modelMatrix * vec4(p, 1.0);
+        vNormalWorld = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(cameraPosition - worldPos.xyz);
+
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uLightning;
+      uniform float uScare;
+      varying vec3 vNormalWorld;
+      varying vec3 vViewDir;
+      varying float vHeight;
+
+      void main() {
+        vec3 n = normalize(vNormalWorld);
+        vec3 v = normalize(vViewDir);
+        float ndotv = clamp(dot(n, v), 0.0, 1.0);
+        float fresnel = pow(1.0 - ndotv, 2.6);
+
+        // Deep matte void/charcoal core with subtle cold storm rim lighting
+        vec3 coreColor = vec3(0.025, 0.028, 0.042);
+        vec3 moonRim = vec3(0.32, 0.48, 0.78);
+        vec3 lightningRim = vec3(0.85, 0.93, 1.0);
+        vec3 scareRim = vec3(0.95, 0.2, 0.24);
+
+        vec3 rimColor = mix(moonRim, lightningRim, clamp(uLightning, 0.0, 1.0));
+        rimColor = mix(rimColor, scareRim, clamp(uScare, 0.0, 1.0));
+
+        float rimStrength = 0.55 + uLightning * 1.4 + uScare * 0.95;
+        vec3 color = coreColor + rimColor * fresnel * rimStrength;
+
+        // Slight top silhouette lift so the gaping jaw & 4 arms stay readable in fog
+        color += rimColor * (vHeight * 0.04 + uLightning * 0.14);
+
+        gl_FragColor = vec4(color, 1.0);
+      }
+    `,
+    side: THREE.FrontSide,
+  });
+}
+
 export function buildShadowRig() {
-  // 2) Shadow Intruder — tall dark void silhouette that flickers between frames
+  // 2) Shadow Intruder — loads custom 4-armed STL (assets/shadow_intruder.stl) with
+  // GPU vertex-shader organic animation + Fresnel rim glow, plus procedural fallback.
   const root = new THREE.Group();
+
+  // Procedural fallback group (shown while STL loads or if loading fails)
+  const fallbackGroup = new THREE.Group();
   const voidMat = new THREE.MeshBasicMaterial({ color: 0x050508 });
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0xf4f7ff });
 
   const torso = makeBox(0.74, 1.56, 0.34, voidMat, false, false);
   torso.position.y = 1.88;
-  root.add(torso);
+  fallbackGroup.add(torso);
 
   const head = makeBox(0.56, 0.64, 0.44, voidMat, false, false);
   head.position.y = 2.98;
-  root.add(head);
-
-  // Pinprick faint white eyes
-  const eyeL = makeBox(0.08, 0.06, 0.04, eyeMat, false, false);
-  eyeL.position.set(-0.13, 3.02, 0.23);
-  const eyeR = eyeL.clone();
-  eyeR.position.x = 0.13;
-  root.add(eyeL, eyeR);
+  fallbackGroup.add(head);
 
   const leftArmPivot = new THREE.Group();
   leftArmPivot.position.set(-0.52, 2.52, 0);
   const leftArm = makeBox(0.22, 1.55, 0.22, voidMat, false, false);
   leftArm.position.y = -0.75;
   leftArmPivot.add(leftArm);
-  root.add(leftArmPivot);
+  fallbackGroup.add(leftArmPivot);
 
   const rightArmPivot = new THREE.Group();
   rightArmPivot.position.set(0.52, 2.52, 0);
   const rightArm = makeBox(0.22, 1.55, 0.22, voidMat, false, false);
   rightArm.position.y = -0.75;
   rightArmPivot.add(rightArm);
-  root.add(rightArmPivot);
+  fallbackGroup.add(rightArmPivot);
 
   const leftLegPivot = new THREE.Group();
   leftLegPivot.position.set(-0.2, 1.12, 0);
   const leftLeg = makeBox(0.24, 1.12, 0.24, voidMat, false, false);
   leftLeg.position.y = -0.56;
   leftLegPivot.add(leftLeg);
-  root.add(leftLegPivot);
+  fallbackGroup.add(leftLegPivot);
 
   const rightLegPivot = new THREE.Group();
   rightLegPivot.position.set(0.2, 1.12, 0);
   const rightLeg = makeBox(0.24, 1.12, 0.24, voidMat, false, false);
   rightLeg.position.y = -0.56;
   rightLegPivot.add(rightLeg);
-  root.add(rightLegPivot);
+  fallbackGroup.add(rightLegPivot);
 
-  return { root, head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot, faceY: 2.98 };
+  root.add(fallbackGroup);
+
+  // Pinprick glowing white eyes (shared with STL once loaded)
+  const eyeGroup = new THREE.Group();
+  const eyeL = makeBox(0.06, 0.045, 0.04, eyeMat, false, false);
+  eyeL.position.set(-0.09, 3.16, 0.24);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.09;
+  eyeGroup.add(eyeL, eyeR);
+  root.add(eyeGroup);
+
+  const shadowMat = createShadowShaderMaterial();
+  const rig = {
+    root,
+    head,
+    leftArmPivot,
+    rightArmPivot,
+    leftLegPivot,
+    rightLegPivot,
+    faceY: 3.12,
+    isShadowSTL: true,
+    stlMesh: null,
+    fallbackGroup,
+    eyeGroup,
+    shadowUniforms: shadowMat.uniforms,
+    stlLoaded: false,
+  };
+
+  // Async load assets/shadow_intruder.stl (binary 40k tri model, ~1.91 MB)
+  const loader = new STLLoader();
+  loader.load(
+    './assets/shadow_intruder.stl',
+    (rawGeo) => {
+      // Rotate from Blender Z-up (-Y front) -> Three.js Y-up (+Z front)
+      rawGeo.rotateX(-Math.PI / 2);
+      rawGeo.computeBoundingBox();
+      const box = rawGeo.boundingBox;
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+
+      // Center X/Z, place feet at Y = 0, normalize height to 3.40 units
+      const targetHeight = 3.4;
+      const scale = size.y > 0.0001 ? targetHeight / size.y : 1.0;
+      rawGeo.translate(-center.x, -box.min.y, -center.z);
+      rawGeo.scale(scale, scale, scale);
+      rawGeo.computeVertexNormals();
+
+      const mesh = new THREE.Mesh(rawGeo, shadowMat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.frustumCulled = false; // prevent clipping under vertex-shader lunge
+
+      root.add(mesh);
+      fallbackGroup.visible = false;
+      rig.stlMesh = mesh;
+      rig.stlLoaded = true;
+    },
+    undefined,
+    () => {
+      // Silent graceful fallback to procedural silhouette rig if STL fails to load
+      fallbackGroup.visible = true;
+    }
+  );
+
+  return rig;
 }
 
 export function buildClownRig(textures) {
@@ -390,12 +548,10 @@ export function buildNeighborRig() {
   torso.position.y = 1.36;
   root.add(torso);
 
-  // Subtle hood silhouette
   const hood = makeBox(0.7, 0.68, 0.66, coatMat);
   hood.position.set(0, 2.22, -0.05);
   root.add(hood);
 
-  // Recessed shadowed face inside hood — "almost" normal, slightly wrong
   const head = makeBox(0.5, 0.52, 0.48, skinMat);
   head.position.set(0, 2.18, 0.08);
   root.add(head);

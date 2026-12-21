@@ -1,8 +1,8 @@
-// Pure Node headless smoke & invariant test for "DON'T LET THEM IN" simulation.
-// Verifies 3:14 AM clock, 5-entity mimic roster, mimic open-door breach logic,
-// jump scares, multi-night progression (Nights 1–5), and collision invariants.
+// Pure Node headless smoke & invariant test for "DON'T LET THEM IN" simulation
+// plus binary STL asset validation for assets/shadow_intruder.stl.
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   FIXED_DT,
   PHASE_PLAYING,
@@ -26,7 +26,34 @@ import {
 import { stepSimulation, startNextNight, attemptOpenEntry } from '../src/simulation.js';
 import { triggerScare } from '../src/scares.js';
 
+function verifyShadowSTLAsset() {
+  const stlPath = new URL('../assets/shadow_intruder.stl', import.meta.url);
+  const buf = fs.readFileSync(stlPath);
+  assert.ok(buf.length > 84, 'STL file must be larger than 84-byte binary header');
+  const triCount = buf.readUInt32LE(80);
+  assert.equal(84 + triCount * 50, buf.length, 'Binary STL byte length must match triangle count');
+  assert.equal(triCount, 40000, 'Shadow Intruder STL should have 40,000 triangles');
+
+  // Verify rotated height (old Z span) is taller than width (old X span)
+  let minX = Infinity, maxX = -Infinity;
+  let minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < triCount; i += 4) {
+    const base = 84 + i * 50;
+    const x = buf.readFloatLE(base + 12);
+    const z = buf.readFloatLE(base + 20);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  const width = maxX - minX;
+  const height = maxZ - minZ;
+  assert.ok(height > width, `Expected upright STL height (${height.toFixed(2)}) > width (${width.toFixed(2)})`);
+}
+
 function runTest() {
+  verifyShadowSTLAsset();
+
   const state = createGameState(42, 1);
   const input = createInputState();
   state.phase = PHASE_PLAYING;
@@ -110,7 +137,7 @@ function runTest() {
     }
   }
 
-  console.log('PASS: All DON\'T LET THEM IN simulation invariants verified.');
+  console.log('PASS: All DON\'T LET THEM IN simulation invariants and STL asset verified.');
 }
 
 runTest();

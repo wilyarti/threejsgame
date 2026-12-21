@@ -1,6 +1,6 @@
 // Three.js scene setup & sync for "DON'T LET THEM IN".
-// Adds 3D falling rain streaks, dramatic storm lightning silhouetting mimics,
-// flickering liminal house lamps, and renders all 5 distinct mimic entity rigs.
+// Drives all 5 mimic rigs (including GPU vertex-shader animation for the Shadow Intruder STL)
+// purely from flat simulation state structs.
 
 import * as THREE from 'three';
 import {
@@ -11,8 +11,13 @@ import {
   CAM_OVER_SHOULDER,
   ENTRY_WINDOW,
   ENTRY_BREAKER,
+  MSTATE_STALKING,
+  MSTATE_APPROACHING,
+  MSTATE_LURING,
+  MSTATE_ATTACKING,
   SCARE_BREACH_KILL,
   SCARE_OPENED_DOOR,
+  SCARE_HALLWAY_SILHOUETTE,
 } from './constants.js';
 import { LAMP_DEF } from './houseLayout.js';
 import { createTextureBundle } from './textures.js';
@@ -33,7 +38,6 @@ function createRainStreaks(scene, count = 420) {
   for (let i = 0; i < count; i++) {
     let x = (Math.random() - 0.5) * 38;
     let z = (Math.random() - 0.5) * 36;
-    // Keep rain streaks outside the house roof footprint
     if (x > -7.8 && x < 7.8 && z > -6.3 && z < 6.3) {
       x += x < 0 ? -9 : 9;
     }
@@ -49,11 +53,7 @@ function createRainStreaks(scene, count = 420) {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  const mat = new THREE.LineBasicMaterial({
-    color: 0x9cbbe0,
-    transparent: true,
-    opacity: 0.42,
-  });
+  const mat = new THREE.LineBasicMaterial({ color: 0x9cbbe0, transparent: true, opacity: 0.42 });
   const lines = new THREE.LineSegments(geo, mat);
   scene.add(lines);
   return { lines, count, positions };
@@ -140,10 +140,9 @@ export function createRendererContext(canvas, state) {
   const playerRig = buildPlayerRig(textures, state.players[0].shirtColor);
   scene.add(playerRig.root);
 
-  // All 5 distinct mimic entity rigs matching MONSTER_* enum order (0..4)
   const monsterRigs = [
     buildEyelessRig(),
-    buildShadowRig(),
+    buildShadowRig(), // Uses uploaded assets/shadow_intruder.stl with GPU animation
     buildClownRig(textures),
     buildWendigoRig(),
     buildNeighborRig(),
@@ -204,6 +203,79 @@ function animateLimbs(rig, phase, active) {
   rig.rightArmPivot.rotation.x = s * 0.65;
 }
 
+function updateShadowIntruderAnimation(rig, m, state, isScare) {
+  const u = rig.shadowUniforms;
+  if (!u) return;
+
+  const t = state.simTime;
+  const lightning = state.lightningFlash;
+  const isStalking = m.aiState === MSTATE_STALKING || m.aiState === MSTATE_APPROACHING;
+  const isPeeking = m.aiState === MSTATE_LURING || m.aiState === MSTATE_ATTACKING;
+
+  // Periodic jerky spasm spike (unpredictable twitch)
+  const twitchPulse = Math.sin(t * 2.7) * Math.sin(t * 7.3) > 0.72 ? 1.0 : 0.0;
+
+  let breath = 0.025;
+  let sway = 0.06;
+  let hunch = 0.06;
+  let armWave = 0.07;
+  let twitch = twitchPulse * 0.55;
+  let scareVal = 0.0;
+  let yBob = Math.sin(t * 1.9) * 0.03;
+  let scalePop = 1.0;
+
+  if (isScare) {
+    // Jump Scare / Breach: violent lunge, rapid vibration, dramatic scale pop
+    breath = 0.06;
+    sway = 0.04;
+    hunch = 0.28;
+    armWave = 0.16;
+    twitch = 1.0;
+    scareVal = 1.0;
+    yBob = Math.sin(t * 28.0) * 0.05;
+    scalePop = 1.07 + Math.sin(t * 24.0) * 0.035;
+  } else if (lightning > 0.3) {
+    // Lightning Reveal: snaps eerily upright to stare straight at the player
+    hunch = 0.0;
+    sway = 0.015;
+    armWave = 0.03;
+    twitch = 0.35;
+    yBob = 0.0;
+  } else if (isPeeking) {
+    // Doorstep / Window Peek: leans in close toward the glass with twitching
+    hunch = 0.22;
+    sway = 0.085;
+    armWave = 0.11;
+    twitch = 0.4 + twitchPulse * 0.6;
+  } else if (isStalking) {
+    // Stalking / Approaching: gliding bob + predatory forward hunch
+    hunch = 0.15;
+    sway = 0.07;
+    armWave = 0.095;
+    yBob = Math.abs(Math.sin(m.walkPhase)) * 0.1;
+  }
+
+  u.uTime.value = t;
+  u.uBreath.value = breath;
+  u.uSway.value = sway;
+  u.uHunch.value = hunch;
+  u.uArmWave.value = armWave;
+  u.uTwitch.value = twitch;
+  u.uLightning.value = lightning;
+  u.uScare.value = scareVal;
+
+  // Apply subtle whole-rig bob, predatory lean & scare pop
+  rig.root.position.y += yBob;
+  rig.root.scale.setScalar(scalePop);
+  if (rig.eyeGroup) {
+    rig.eyeGroup.position.set(
+      Math.sin(t * 1.15) * sway * 0.55,
+      Math.sin(t * 2.1) * breath * 0.85,
+      hunch * 0.68
+    );
+  }
+}
+
 export function renderScene(ctx, state, dt) {
   const {
     renderer,
@@ -224,11 +296,9 @@ export function renderScene(ctx, state, dt) {
   const player = state.players[state.localPlayerId];
   const isDawn = state.phase === PHASE_WIN || state.phase === PHASE_NIGHT_CLEAR;
 
-  // Heavy rain streaks
   rain.lines.visible = !isDawn;
   if (!isDawn) updateRain(rain, dt, state.stormIntensity || 0.5);
 
-  // Storm sky, lightning flashes & dawn sunrise transition
   const dawnFactor = Math.max(0, (state.nightProgress - 0.8) / 0.2);
   const nightColor = new THREE.Color(0x060912);
   const dawnColor = new THREE.Color(isDawn ? 0xffa86a : 0x2a3352);
@@ -290,30 +360,48 @@ export function renderScene(ctx, state, dt) {
   }
 
   // Sync all 5 mimic rigs
+  const isHallwayScare =
+    state.scareState.activeType === SCARE_HALLWAY_SILHOUETTE &&
+    state.scareState.silhouetteFlash > 0.05;
+
   for (let i = 0; i < state.monsters.length; i++) {
     const m = state.monsters[i];
     const rig = monsterRigs[i];
     if (!rig) continue;
+
     const isBreachTarget =
       state.phase === PHASE_LOSE &&
       (state.scareState.activeType === SCARE_BREACH_KILL || state.scareState.activeType === SCARE_OPENED_DOOR) &&
       state.breachMonsterKind === m.kind;
 
-    rig.root.visible = isBreachTarget || (m.active && !m.flickerHidden);
+    const showForHallway = rig.isShadowSTL && isHallwayScare;
+    rig.root.visible = isBreachTarget || showForHallway || (m.active && !m.flickerHidden);
     if (!rig.root.visible) continue;
 
-    if (m.scareOverrideTimer > 0) {
+    if (showForHallway) {
+      rig.root.position.set(0, 0, state.scareState.silhouetteZ);
+      rig.root.rotation.y = state.scareState.silhouetteZ < 0 ? 0 : Math.PI;
+    } else if (m.scareOverrideTimer > 0) {
       rig.root.position.set(m.scareX, m.scareY, m.scareZ);
       rig.root.rotation.y = m.scareYaw;
     } else {
       rig.root.position.set(m.x, m.y, m.z);
       rig.root.rotation.y = m.yaw;
     }
-    animateLimbs(rig, m.walkPhase, true);
-    if (rig.balloon) rig.balloon.position.y = 0.55 + Math.sin(state.simTime * 2.8) * 0.08;
+
+    if (rig.isShadowSTL) {
+      updateShadowIntruderAnimation(rig, m, state, isBreachTarget || showForHallway);
+      if (!rig.stlLoaded) animateLimbs(rig, m.walkPhase, true);
+    } else {
+      rig.root.scale.setScalar(1.0);
+      animateLimbs(rig, m.walkPhase, true);
+      if (rig.balloon) rig.balloon.position.y = 0.55 + Math.sin(state.simTime * 2.8) * 0.08;
+    }
   }
 
-  if (state.scareState.silhouetteFlash > 0.05) {
+  // Only show blocky fallback silhouette if Shadow STL hasn't loaded yet
+  const shadowRig = monsterRigs[1];
+  if (isHallwayScare && (!shadowRig || !shadowRig.stlLoaded)) {
     silhouette.visible = true;
     silhouette.position.set(0, 0, state.scareState.silhouetteZ);
     silhouette.rotation.y = state.scareState.silhouetteZ < 0 ? 0 : Math.PI;
@@ -336,11 +424,12 @@ export function renderScene(ctx, state, dt) {
     rig.root.visible = true;
     rig.root.position.set(0, 0, 0);
     rig.root.rotation.y = 0;
+    if (rig.isShadowSTL) updateShadowIntruderAnimation(rig, state.monsters[1], state, true);
     const faceY = rig.faceY || 2.4;
     camera.position.set(
       (Math.random() - 0.5) * shake,
       faceY + (Math.random() - 0.5) * shake,
-      1.12 + Math.sin(state.simTime * 22) * 0.12
+      1.18 + Math.sin(state.simTime * 22) * 0.12
     );
     camera.lookAt(0, faceY, 0);
     flashlight.position.copy(camera.position);

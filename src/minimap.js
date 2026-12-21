@@ -1,12 +1,13 @@
 // Diegetic architectural 2D floor plan minimap driven strictly by houseLayout.js and flat state.
-// Shows rooms, walls, chores (PHASE_CHORES), scavenge pickups, entry points, moveable furniture,
-// player marker + flashlight cone, and acoustic noise pings.
-// Does NOT wallhack yard monsters unless revealed by Q peek or a lightning flash!
+// Shows rooms, walls, interior room doors (open/closed/deadlocked), sealed-room mimic warnings,
+// chores (PHASE_DELIVERY / PHASE_DISHES), scavenge pickups + room keys, entry points,
+// moveable furniture, player marker + flashlight cone, and acoustic noise pings.
 
 import {
   ROOMS,
   WALL_SEGMENTS,
   STATIC_FURNITURE,
+  ROOM_KEY_COLORS,
   HOUSE_MIN_X,
   HOUSE_MAX_X,
   HOUSE_MIN_Z,
@@ -15,13 +16,16 @@ import {
 import {
   ENTRY_BREAKER,
   PHASE_CHORES,
+  PHASE_DELIVERY,
+  PHASE_DISHES,
   PICKUP_BATTERY,
   PICKUP_HAMMER,
   PICKUP_PLANKS,
   PICKUP_GUN,
   PICKUP_AMMO,
+  PICKUP_KEY,
 } from './constants.js';
-import { isEntrySecured } from './state.js';
+import { isEntrySecured, isMonsterTrappedInRoom } from './state.js';
 
 export function renderFloorPlanMinimap(canvas, state) {
   if (!canvas || !state.minimapVisible) return;
@@ -57,36 +61,43 @@ export function renderFloorPlanMinimap(canvas, state) {
 
   const mx = (wx) => offsetX + (wx - worldMinX) * scale;
   const my = (wz) => offsetY + (wz - worldMinZ) * scale;
+  const pulse = 0.5 + 0.5 * Math.sin(state.simTime * 7);
 
   // Front porch deck
   ctx.fillStyle = 'rgba(88, 72, 56, 0.35)';
   ctx.strokeStyle = 'rgba(160, 195, 230, 0.35)';
   ctx.lineWidth = 1;
-  const px0 = mx(-4.5);
-  const py0 = my(6.0);
-  const pw = 9.0 * scale;
-  const ph = 3.0 * scale;
-  ctx.fillRect(px0, py0, pw, ph);
-  ctx.strokeRect(px0, py0, pw, ph);
+  ctx.fillRect(mx(-4.5), my(6.0), 9.0 * scale, 3.0 * scale);
+  ctx.strokeRect(mx(-4.5), my(6.0), 9.0 * scale, 3.0 * scale);
   ctx.fillStyle = 'rgba(180, 210, 240, 0.45)';
   ctx.font = 'bold 8px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText('PORCH', mx(0), my(7.85));
 
-  // Rooms & subtle labels
+  // Rooms, subtle labels, and SEALED MIMIC warning overlay
   for (let i = 0; i < ROOMS.length; i++) {
     const r = ROOMS[i];
     const x0 = mx(r.minX);
     const y0 = my(r.minZ);
     const rw = (r.maxX - r.minX) * scale;
     const rh = (r.maxZ - r.minZ) * scale;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(30, 44, 64, 0.52)' : 'rgba(24, 36, 54, 0.52)';
+    const trapped = isMonsterTrappedInRoom(state, r.id);
+
+    ctx.fillStyle = trapped
+      ? `rgba(220, 45, 45, ${(0.22 + pulse * 0.16).toFixed(2)})`
+      : i % 2 === 0
+        ? 'rgba(30, 44, 64, 0.52)'
+        : 'rgba(24, 36, 54, 0.52)';
     ctx.fillRect(x0, y0, rw, rh);
 
-    ctx.fillStyle = 'rgba(175, 205, 235, 0.42)';
+    ctx.fillStyle = trapped ? '#ffb4b4' : 'rgba(175, 205, 235, 0.42)';
     ctx.font = 'bold 8px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(r.short, mx((r.minX + r.maxX) * 0.5), my((r.minZ + r.maxZ) * 0.5));
+    ctx.fillText(
+      trapped ? `${r.short} • SEALED!` : r.short,
+      mx((r.minX + r.maxX) * 0.5),
+      my((r.minZ + r.maxZ) * 0.5)
+    );
   }
 
   // Static fixtures
@@ -96,7 +107,7 @@ export function renderFloorPlanMinimap(canvas, state) {
     ctx.fillRect(mx(f.x - f.w * 0.5), my(f.z - f.d * 0.5), f.w * scale, f.d * scale);
   }
 
-  // Live moveable furniture blocks (rotated & stacked!)
+  // Live moveable furniture blocks (rotated & stacked)
   const orderedFurn = state.furniture.slice().sort((a, b) => a.y - b.y);
   for (let i = 0; i < orderedFurn.length; i++) {
     const f = orderedFurn[i];
@@ -152,14 +163,53 @@ export function renderFloorPlanMinimap(canvas, state) {
     );
   }
 
-  const pulse = 0.5 + 0.5 * Math.sin(state.simTime * 7);
+  // Interior room doors (open = dashed dim, closed = amber solid, deadlocked = thick cyan/emerald bar)
+  if (state.interiorDoors) {
+    for (let i = 0; i < state.interiorDoors.length; i++) {
+      const d = state.interiorDoors[i];
+      const hw = d.width * 0.5;
+      const x1 = d.axis === 'x' ? mx(d.x - hw) : mx(d.x);
+      const y1 = d.axis === 'z' ? my(d.z - hw) : my(d.z);
+      const x2 = d.axis === 'x' ? mx(d.x + hw) : mx(d.x);
+      const y2 = d.axis === 'z' ? my(d.z + hw) : my(d.z);
 
-  // Scavenge pickups (glowing tiny color-coded markers)
+      ctx.save();
+      if (d.deadlocked) {
+        ctx.strokeStyle = d.thumpTimer > 0 ? '#ff6b6b' : '#2dd4bf';
+        ctx.lineWidth = 3.5;
+        ctx.setLineDash([]);
+      } else if (!d.open) {
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2.6;
+        ctx.setLineDash([]);
+      } else {
+        ctx.strokeStyle = 'rgba(180, 210, 240, 0.42)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([3, 3]);
+      }
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Scavenge pickups & Room Keys
   for (let i = 0; i < state.pickups.length; i++) {
     const p = state.pickups[i];
     if (p.collected) continue;
     const px = mx(p.x);
     const py = my(p.z);
+    if (p.kind === PICKUP_KEY) {
+      const hex = ROOM_KEY_COLORS[p.roomKey] || 0xfde047;
+      ctx.fillStyle = `#${hex.toString(16).padStart(6, '0')}`;
+      ctx.strokeStyle = '#090d14';
+      ctx.lineWidth = 1;
+      ctx.fillRect(px - 3.2, py - 3.2, 6.4, 6.4);
+      ctx.strokeRect(px - 3.2, py - 3.2, 6.4, 6.4);
+      continue;
+    }
     let col = '#fde047';
     if (p.kind === PICKUP_BATTERY) col = '#facc15';
     else if (p.kind === PICKUP_HAMMER) col = '#fb923c';
@@ -172,11 +222,14 @@ export function renderFloorPlanMinimap(canvas, state) {
     ctx.fill();
   }
 
-  // Subtle chore objective diamonds during PHASE_CHORES
-  if (state.phase === PHASE_CHORES) {
+  // Opening chore objective diamonds (PHASE_DELIVERY / PHASE_DISHES)
+  const isOpening = state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES || state.phase === PHASE_CHORES;
+  if (isOpening) {
     for (let i = 0; i < state.chores.length; i++) {
       const c = state.chores[i];
       if (c.completed) continue;
+      if (state.phase === PHASE_DELIVERY && c.key !== 'delivery') continue;
+      if (state.phase === PHASE_DISHES && c.key !== 'dishes') continue;
       const cx = mx(c.x);
       const cy = my(c.z);
       ctx.save();
@@ -188,7 +241,7 @@ export function renderFloorPlanMinimap(canvas, state) {
     }
   }
 
-  // Acoustic noise ripple pings (knocks, attacks, gunshots)
+  // Acoustic noise ripple pings
   for (let i = 0; i < state.noisePings.length; i++) {
     const p = state.noisePings[i];
     const t = p.age / p.maxAge;

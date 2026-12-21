@@ -1,5 +1,5 @@
-// Single source of truth for house geometry, wall AABBs, rooms, static & moveable furniture,
-// flickering lamps, entry points, chores, supply pickups, and yard layout.
+// Single source of truth for house geometry, wall AABBs, rooms, interior doors,
+// static & moveable furniture, flickering lamps, entry points, chores, supply pickups, and yard layout.
 // Consumed identically by physics collision, Three.js rendering, and the 2D floor plan minimap.
 
 import {
@@ -12,6 +12,7 @@ import {
   PICKUP_PLANKS,
   PICKUP_GUN,
   PICKUP_AMMO,
+  PICKUP_KEY,
 } from './constants.js';
 
 export const HOUSE_MIN_X = -7.5;
@@ -26,7 +27,7 @@ export const ROOMS = [
   { id: 'living', name: 'Living Room', short: 'LIVING', minX: -7.5, maxX: -2.0, minZ: -0.5, maxZ: 6.0, floorColor: 0x705038 },
   { id: 'kitchen', name: 'Kitchen', short: 'KITCHEN', minX: -7.5, maxX: -2.0, minZ: -6.0, maxZ: -0.5, floorColor: 0x6b6f72 },
   { id: 'bedroom', name: 'Bedroom', short: 'BEDROOM', minX: 2.0, maxX: 7.5, minZ: -0.5, maxZ: 6.0, floorColor: 0x5c4438 },
-  { id: 'utility', name: 'Utility Room', short: 'UTILITY', minX: 2.0, maxX: 7.5, minZ: -6.0, maxZ: -0.5, floorColor: 0x4b4f56 },
+  { id: 'utility', name: 'Switchboard Room', short: 'SWITCH', minX: 2.0, maxX: 7.5, minZ: -6.0, maxZ: -0.5, floorColor: 0x4b4f56 },
 ];
 
 export const WALL_SEGMENTS = [
@@ -73,6 +74,83 @@ export const WALL_SEGMENTS = [
   { minX: 5.6, maxX: 7.5, minZ: -0.64, maxZ: -0.36, h: WALL_HEIGHT, kind: 'int' },
 ];
 
+// 6 hinged interior doors connecting every room to the hallway and adjacent rooms.
+// Every room has 2 doors; collecting that room's SINGLE key lets you deadlock BOTH doors of that room!
+export const INTERIOR_DOOR_DEFS = [
+  {
+    id: 0,
+    key: 'door_living_hall',
+    label: 'Living Room Door (Hall)',
+    roomId: 'living',
+    roomIds: ['living'],
+    x: -2.0,
+    z: 2.8,
+    width: 2.4,
+    axis: 'z', // spans along Z axis
+    hingeDir: 1,
+  },
+  {
+    id: 1,
+    key: 'door_living_kitchen',
+    label: 'Kitchen–Living Door',
+    roomId: 'living',
+    roomIds: ['living', 'kitchen'],
+    x: -4.5,
+    z: -0.5,
+    width: 2.2,
+    axis: 'x', // spans along X axis
+    hingeDir: 1,
+  },
+  {
+    id: 2,
+    key: 'door_kitchen_hall',
+    label: 'Kitchen Door (Hall)',
+    roomId: 'kitchen',
+    roomIds: ['kitchen'],
+    x: -2.0,
+    z: -3.0,
+    width: 2.4,
+    axis: 'z',
+    hingeDir: 1,
+  },
+  {
+    id: 3,
+    key: 'door_bedroom_hall',
+    label: 'Bedroom Door (Hall)',
+    roomId: 'bedroom',
+    roomIds: ['bedroom'],
+    x: 2.0,
+    z: 2.8,
+    width: 2.4,
+    axis: 'z',
+    hingeDir: -1,
+  },
+  {
+    id: 4,
+    key: 'door_bedroom_utility',
+    label: 'Switchboard–Bedroom Door',
+    roomId: 'utility',
+    roomIds: ['bedroom', 'utility'],
+    x: 4.6,
+    z: -0.5,
+    width: 2.0,
+    axis: 'x',
+    hingeDir: -1,
+  },
+  {
+    id: 5,
+    key: 'door_utility_hall',
+    label: 'Switchboard Door (Hall)',
+    roomId: 'utility',
+    roomIds: ['utility'],
+    x: 2.0,
+    z: -3.0,
+    width: 2.4,
+    axis: 'z',
+    hingeDir: -1,
+  },
+];
+
 // Static built-in fixtures (never move)
 export const STATIC_FURNITURE = [
   { id: 'counter_n', x: -4.8, z: -5.35, w: 3.8, d: 0.85, h: 0.96, color: 0x3b4048, collide: true },
@@ -106,8 +184,6 @@ export const LAMP_DEF = [
 ];
 
 // All exterior approach coordinates sit cleanly OUTSIDE the house exterior walls + margin.
-// Note: basement_hatch is accessed from the Utility Room inside, so monsters targeting it
-// prowl/scrape outside the East Utility wall (9.45, -2.6) rather than walking inside!
 export const ENTRY_POINT_DEFS = [
   { id: 0, key: 'front_door', label: 'Front Door', room: 'Hallway', kind: ENTRY_DOOR, x: 0.0, y: 1.2, z: 5.95, nx: 0, nz: 1, outsideX: 0.0, outsideZ: 8.85, maxBoards: 0, canBoard: false, canFurnitureBarricade: false, hasKeypad: true, width: 1.8 },
   { id: 1, key: 'back_door', label: 'Back Door', room: 'Hallway', kind: ENTRY_DOOR, x: 0.0, y: 1.2, z: -5.95, nx: 0, nz: -1, outsideX: 0.0, outsideZ: -8.95, maxBoards: 2, width: 1.8 },
@@ -115,28 +191,38 @@ export const ENTRY_POINT_DEFS = [
   { id: 3, key: 'kitchen_window', label: 'Kitchen Window', room: 'Kitchen', kind: ENTRY_WINDOW, x: -7.45, y: 1.7, z: -3.2, nx: -1, nz: 0, outsideX: -9.45, outsideZ: -3.2, maxBoards: 2, width: 1.8 },
   { id: 4, key: 'bedroom_window', label: 'Bedroom Window', room: 'Bedroom', kind: ENTRY_WINDOW, x: 7.45, y: 1.7, z: 3.0, nx: 1, nz: 0, outsideX: 9.45, outsideZ: 3.0, maxBoards: 2, width: 1.8 },
   { id: 5, key: 'hallway_window', label: 'Porch Window', room: 'Living Room', kind: ENTRY_WINDOW, x: -4.8, y: 1.7, z: 5.95, nx: 0, nz: 1, outsideX: -4.8, outsideZ: 8.15, maxBoards: 2, width: 1.8 },
-  { id: 6, key: 'basement_hatch', label: 'Basement Hatch', room: 'Utility Room', kind: ENTRY_HATCH, x: 4.8, y: 0.15, z: -2.6, nx: 1, nz: 0, outsideX: 9.45, outsideZ: -2.6, maxBoards: 2, width: 1.6 },
-  { id: 7, key: 'power_breaker', label: 'Power Breaker', room: 'Utility Room', kind: ENTRY_BREAKER, x: 7.25, y: 1.45, z: -4.4, nx: -1, nz: 0, outsideX: 9.45, outsideZ: -4.4, maxBoards: 0, width: 0.8 },
+  { id: 6, key: 'basement_hatch', label: 'Basement Hatch', room: 'Switchboard Room', kind: ENTRY_HATCH, x: 4.8, y: 0.15, z: -2.6, nx: 1, nz: 0, outsideX: 9.45, outsideZ: -2.6, maxBoards: 2, width: 1.6 },
+  { id: 7, key: 'power_breaker', label: 'Power Breaker', room: 'Switchboard Room', kind: ENTRY_BREAKER, x: 7.25, y: 1.45, z: -4.4, nx: -1, nz: 0, outsideX: 9.45, outsideZ: -4.4, maxBoards: 0, width: 0.8 },
 ];
 
-// 3 interactive pre-stage chores for PHASE_CHORES ("Mum's Chores")
+// Finalized opening sequence: Part 1 Delivery -> Part 2 Dishes (no filler clothes chore)
 export const CHORE_DEFS = [
-  { id: 0, key: 'dishes', label: 'Wash the Dishes', room: 'Kitchen', x: -4.8, z: -4.45, duration: 1.4, hint: 'Kitchen sink' },
-  { id: 1, key: 'clothes', label: 'Put Away the Clothes', room: 'Bedroom', x: 4.15, z: 4.35, duration: 1.4, hint: 'Bedroom bed' },
-  { id: 2, key: 'delivery', label: 'Accept Late-Night Delivery', room: 'Hallway', x: 0.0, z: 4.95, duration: 0.9, hint: 'Front door mat' },
+  { id: 0, key: 'delivery', label: 'Accept Late-Night Delivery', room: 'Hallway', x: 0.0, z: 4.95, duration: 0.85, hint: 'Check Phone [P] for code, unlock Front Door keypad, then [E]' },
+  { id: 1, key: 'dishes', label: 'Wash the Dishes', room: 'Kitchen', x: -4.8, z: -4.45, duration: 2.6, hint: 'Kitchen sink (grants composure bonus if finished!)' },
 ];
 
-// Physical scavenge supplies scattered across the house for the 60s lockdown countdown
+// Physical scavenge supplies + 4 distinct room keys scattered across the house
 export const PICKUP_DEFS = [
   { id: 0, key: 'bat_hall', kind: PICKUP_BATTERY, label: 'Batteries', x: -1.15, z: -2.55, value: 55, room: 'Hallway' },
   { id: 1, key: 'bat_living', kind: PICKUP_BATTERY, label: 'Batteries', x: -6.55, z: 4.65, value: 55, room: 'Living Room' },
-  { id: 2, key: 'hammer_util', kind: PICKUP_HAMMER, label: 'Hammer & Nails', x: 3.1, z: -4.45, value: 8, room: 'Utility Room' },
-  { id: 3, key: 'planks_util', kind: PICKUP_PLANKS, label: 'Boarding Planks (+3)', x: 5.5, z: -4.65, value: 3, room: 'Utility Room' },
+  { id: 2, key: 'hammer_util', kind: PICKUP_HAMMER, label: 'Hammer & Nails', x: 3.1, z: -4.45, value: 8, room: 'Switchboard Room' },
+  { id: 3, key: 'planks_util', kind: PICKUP_PLANKS, label: 'Boarding Planks (+3)', x: 5.5, z: -4.65, value: 3, room: 'Switchboard Room' },
   { id: 4, key: 'planks_hall', kind: PICKUP_PLANKS, label: 'Boarding Planks (+3)', x: 1.25, z: 4.75, value: 3, room: 'Hallway' },
   { id: 5, key: 'planks_kit', kind: PICKUP_PLANKS, label: 'Boarding Planks (+2)', x: -6.35, z: -1.65, value: 2, room: 'Kitchen' },
   { id: 6, key: 'gun_bed', kind: PICKUP_GUN, label: 'Home-Defense Gun (2)', x: 6.4, z: 4.4, value: 2, room: 'Bedroom' },
   { id: 7, key: 'ammo_kit', kind: PICKUP_AMMO, label: 'Shells (+2)', x: -3.45, z: -4.65, value: 2, room: 'Kitchen' },
+  { id: 8, key: 'key_living', kind: PICKUP_KEY, roomKey: 'living', label: 'Living Room Key', x: -6.2, z: 0.75, value: 1, room: 'Living Room' },
+  { id: 9, key: 'key_kitchen', kind: PICKUP_KEY, roomKey: 'kitchen', label: 'Kitchen Key', x: -6.35, z: -3.95, value: 1, room: 'Kitchen' },
+  { id: 10, key: 'key_bedroom', kind: PICKUP_KEY, roomKey: 'bedroom', label: 'Bedroom Key', x: 3.15, z: 3.85, value: 1, room: 'Bedroom' },
+  { id: 11, key: 'key_utility', kind: PICKUP_KEY, roomKey: 'utility', label: 'Switchboard Key', x: 4.15, z: -4.65, value: 1, room: 'Switchboard Room' },
 ];
+
+export const ROOM_KEY_COLORS = {
+  living: 0x38bdf8,
+  kitchen: 0xfacc15,
+  bedroom: 0xc084fc,
+  utility: 0xf87171,
+};
 
 // Exterior perimeter routing corners strictly outside house walls + MONSTER_EXT_MARGIN
 export const EXTERIOR_CORNERS = [
@@ -174,6 +260,16 @@ export function findRoomName(x, z) {
     }
   }
   return 'Front Porch';
+}
+
+export function findRoomId(x, z) {
+  for (let i = 0; i < ROOMS.length; i++) {
+    const r = ROOMS[i];
+    if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) {
+      return r.id;
+    }
+  }
+  return '';
 }
 
 export const CEILING_HATCH_DEF = { x: 0.0, y: 3.28, z: -1.6, w: 1.35, d: 1.35, room: 'Hallway' };

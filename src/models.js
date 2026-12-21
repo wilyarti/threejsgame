@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
-import { ENTRY_DOOR, ENTRY_WINDOW, ENTRY_HATCH, ENTRY_BREAKER } from './constants.js';
+import { ENTRY_DOOR, ENTRY_WINDOW, ENTRY_HATCH, ENTRY_BREAKER, PICKUP_KEY } from './constants.js';
 import {
   WALL_SEGMENTS,
   STATIC_FURNITURE,
@@ -14,6 +14,7 @@ import {
   HOUSE_MAX_X,
   HOUSE_MIN_Z,
   HOUSE_MAX_Z,
+  ROOM_KEY_COLORS,
 } from './houseLayout.js';
 
 function makeBox(w, h, d, mat, castShadow = true, receiveShadow = true) {
@@ -908,6 +909,19 @@ export function buildPickupMeshes(scene, pickups) {
       const box = makeBox(0.28, 0.2, 0.22, new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.55, emissive: emissiveColor, emissiveIntensity: 0.6 }));
       const stripe = makeBox(0.29, 0.05, 0.23, new THREE.MeshStandardMaterial({ color: 0xfde047 }), false, false);
       group.add(box, stripe);
+    } else if (p.kind === PICKUP_KEY) { // Room Key (deadlocks ALL doors of that room)
+      mainColor = ROOM_KEY_COLORS[p.roomKey] || 0xfde047;
+      emissiveColor = mainColor;
+      const kMat = new THREE.MeshStandardMaterial({ color: mainColor, metalness: 0.78, roughness: 0.25, emissive: emissiveColor, emissiveIntensity: 0.6 });
+      const bow = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.032, 8, 16), kMat);
+      bow.position.set(0, 0.14, 0);
+      const shaft = makeBox(0.05, 0.3, 0.04, kMat);
+      shaft.position.set(0, -0.06, 0);
+      const tooth1 = makeBox(0.1, 0.04, 0.04, kMat);
+      tooth1.position.set(0.06, -0.14, 0);
+      const tooth2 = makeBox(0.08, 0.04, 0.04, kMat);
+      tooth2.position.set(0.05, -0.07, 0);
+      group.add(bow, shaft, tooth1, tooth2);
     } else { // Batteries
       const batMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.3, roughness: 0.4, emissive: emissiveColor, emissiveIntensity: 0.65 });
       const body = makeBox(0.22, 0.28, 0.18, batMat);
@@ -997,4 +1011,61 @@ export function buildCeilingHatchMesh(scene, hatch) {
 
   scene.add(group);
   return { group, bolts };
+}
+
+export function buildInteriorDoorMeshes(scene, interiorDoors, textures) {
+  const handles = [];
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x261a12, roughness: 0.8 });
+  const leafMat = new THREE.MeshStandardMaterial({
+    color: 0x5c3d28,
+    map: textures.woodBoard,
+    bumpMap: textures.woodDoorBump,
+    bumpScale: 0.025,
+    roughness: 0.68,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.85, roughness: 0.28 });
+
+  for (let i = 0; i < interiorDoors.length; i++) {
+    const d = interiorDoors[i];
+    const group = new THREE.Group();
+    group.position.set(d.x, 0, d.z);
+    if (d.axis === 'z') {
+      group.rotation.y = Math.PI * 0.5;
+    }
+
+    const doorH = 2.45;
+    const header = makeBox(d.width + 0.16, WALL_HEIGHT - doorH, 0.32, frameMat);
+    header.position.y = doorH + (WALL_HEIGHT - doorH) * 0.5;
+    const jambL = makeBox(0.12, doorH, 0.32, frameMat);
+    jambL.position.set(-d.width * 0.5, doorH * 0.5, 0);
+    const jambR = jambL.clone();
+    jambR.position.x = d.width * 0.5;
+    group.add(header, jambL, jambR);
+
+    // Hinged door leaf pivot at left edge
+    const pivot = new THREE.Group();
+    pivot.position.set(-d.width * 0.5 + 0.06, 0, 0);
+    const leafW = d.width - 0.12;
+    const leaf = makeBox(leafW, doorH - 0.04, 0.1, leafMat);
+    leaf.position.set(leafW * 0.5, (doorH - 0.04) * 0.5, 0);
+    const handleF = makeBox(0.12, 0.06, 0.18, brassMat, false, false);
+    handleF.position.set(leafW - 0.2, 1.05, 0);
+    const bolt = makeBox(0.22, 0.08, 0.15, new THREE.MeshStandardMaterial({ color: 0x34c759, metalness: 0.6 }), false, false);
+    bolt.position.set(leafW - 0.24, 1.32, 0);
+    pivot.add(leaf, handleF, bolt);
+    group.add(pivot);
+
+    // Status LED on doorway header showing open/closed/deadlocked state
+    const ledColor = ROOM_KEY_COLORS[d.roomId] || 0xfacc15;
+    const statusLed = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 0.09, 0.36),
+      new THREE.MeshBasicMaterial({ color: ledColor })
+    );
+    statusLed.position.set(0, doorH + 0.16, 0);
+    group.add(statusLed);
+
+    scene.add(group);
+    handles.push({ id: d.id, group, pivot, bolt, statusLed, hingeDir: d.hingeDir || 1 });
+  }
+  return handles;
 }

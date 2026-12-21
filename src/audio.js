@@ -6,6 +6,8 @@
 import {
   PHASE_PLAYING,
   PHASE_CHORES,
+  PHASE_DELIVERY,
+  PHASE_DISHES,
   PHASE_PREP,
   AUDIO_LOCK,
   AUDIO_BARRICADE,
@@ -36,6 +38,11 @@ import {
   AUDIO_KEYPAD_OK,
   AUDIO_KEYPAD_ERR,
   AUDIO_HATCH_CLATTER,
+  AUDIO_DOOR_TOGGLE,
+  AUDIO_DEADLOCK,
+  AUDIO_ROOM_SEALED,
+  AUDIO_MIMIC_ERUPT,
+  AUDIO_WATER_RUN,
 } from './constants.js';
 
 export function createAudioEngine() {
@@ -403,6 +410,25 @@ function dispatchAudioEvent(engine, type, pan, volume, pitch) {
       playScareStinger(engine, pan, 1.0, 0.72);
       playNoiseBurst(engine, pan, 0.55, 650, 0.9, 0.5);
       break;
+    case AUDIO_DOOR_TOGGLE:
+      playNoiseBurst(engine, pan, volume * 0.25, 420 * pitch, 3.8, 0.16);
+      playThump(engine, pan, volume * 0.28, 160 * pitch, 70, 0.12);
+      break;
+    case AUDIO_DEADLOCK:
+      playThump(engine, pan, volume * 0.45, 320 * pitch, 90, 0.12);
+      playThump(engine, pan, volume * 0.35, 580 * pitch, 140, 0.08);
+      break;
+    case AUDIO_ROOM_SEALED:
+      playThump(engine, pan, volume * 0.72, 120, 38, 0.55);
+      playNoiseBurst(engine, pan, volume * 0.3, 900, 1.8, 0.32);
+      break;
+    case AUDIO_MIMIC_ERUPT:
+      playScareStinger(engine, pan, volume, 1.18);
+      playNoiseBurst(engine, pan, volume * 0.5, 1600, 1.2, 0.45);
+      break;
+    case AUDIO_WATER_RUN:
+      playNoiseBurst(engine, pan, volume * 0.12, 1200, 0.8, 0.22);
+      break;
     case AUDIO_WIN_DAWN: {
       const { ctx, masterGain } = engine;
       const now = ctx.currentTime;
@@ -435,8 +461,10 @@ export function updateAudio(engine, state, dt) {
   const now = engine.ctx.currentTime;
   engine.masterGain.gain.setTargetAtTime(state.muted ? 0.0 : 0.72, now, 0.04);
 
-  const isActivePhase = state.phase === PHASE_PLAYING || state.phase === PHASE_CHORES || state.phase === PHASE_PREP;
-  const storm = state.phase === PHASE_CHORES ? 0.14 : state.prepActive ? 0.34 : (state.stormIntensity || 0.5);
+  const isOpening = state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES || state.phase === PHASE_CHORES;
+  const isActivePhase = state.phase === PHASE_PLAYING || isOpening || state.phase === PHASE_PREP;
+  const waterMuffle = state.waterRunning ? 0.55 : 1.0;
+  const storm = (isOpening ? 0.14 : state.prepActive ? 0.34 : (state.stormIntensity || 0.5)) * waterMuffle;
   engine.windGain.gain.setTargetAtTime(0.018 + storm * 0.055, now, 0.25);
   engine.rainGain.gain.setTargetAtTime(0.02 + storm * 0.055, now, 0.25);
   engine.humGain.gain.setTargetAtTime(isActivePhase && state.powerOn ? 0.018 : 0.0, now, 0.15);
@@ -445,7 +473,7 @@ export function updateAudio(engine, state, dt) {
   if (isActivePhase && state.clockStoppedTimer <= 0) {
     const bpm = Math.max(40, state.clockBpm || 60);
     const interval = 60.0 / bpm;
-    const volScale = state.phase === PHASE_CHORES ? 0.55 : state.phase === PHASE_PREP ? 0.92 : 1.08;
+    const volScale = isOpening ? 0.55 : state.phase === PHASE_PREP ? 0.92 : 1.08;
     engine.tickAccum += dt;
     if (engine.tickAccum >= interval) {
       engine.tickAccum -= interval;

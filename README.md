@@ -1,26 +1,37 @@
-# DON'T LET THEM IN (*Don't Open the Door*)
+# DON'T LET THEM IN — *Don't Open the Door*
 
-A 3D Roblox-style horror browser game built with **Three.js `0.170.0`** using **Casey Muratori-style pure ES6 modules**: flat state structs, TypedArray audio queues, strict separation of simulation and rendering, and a fixed `60 Hz` loop.
+A 3D Roblox-style horror browser game built with **Three.js** (`0.170.0`) using a flat, Casey Muratori-style pure ES6 architecture (`src/state.js`, `src/simulation.js`, `src/renderer.js`, `src/minimap.js`, `src/audio.js`).
 
-## Flow
-1. **Mum's Chores (`PHASE_CHORES`)** — Quietly complete 3 household chores (Wash the Dishes, Put Away the Clothes, Accept Late-Night Delivery) and **memorize the 4-digit Front Door keypad code** shown in Mum's note & delivery label before an urgent text hits.
-2. **60-Second Lockdown Scavenge (`PHASE_PREP`)** — Race the accelerating clock to grab limited supplies (**Batteries**, **Hammer & Nails**, **Boarding Planks**, and **Home-Defense Gun & Shells**), enter the front door keypad code, jump-lock the **Ceiling Attic Hatch** bolt sequence, and drag/rotate/stack furniture against weak doors and windows.
-3. **3:14 AM Storm Night (`PHASE_PLAYING`)** — Five mimic entities stalk the house perimeter outside in heavy rain and lightning. Peek (`Q`) to spot tells, never open the door (`O`) to a mimic, watch weak furniture get shoved back on slam, use the gun (`X` / Right-Click) sparingly, and survive until **6:00 AM** across Nights 1–5 (plus Endless).
+## Gameplay Sequence
+1. **Delivery (`PHASE_DELIVERY`)** — The night holds until you check your **Phone (`P`)** for Mum's 4-digit keypad code, unlock the **Front Door keypad (`E`)**, and accept the late-night delivery. No barricading or furniture moving is allowed yet.
+2. **Wash the Dishes (`PHASE_DISHES`)** — Head to the Kitchen sink (`Hold E`). Finishing before the alert hits grants a **+10 Composure bonus** (max stamina & sanity). At a randomized moment, Mum's urgent SMS buzzes and launches the lockdown.
+3. **60-Second Lockdown (`PHASE_PREP`)** — Scavenge batteries, Hammer & Nails, boarding planks, the Home-Defense Gun & shells, and **4 distinct room keys** (`living`, `kitchen`, `bedroom`, `utility` / Switchboard Room).
+4. **3:14 AM → 6:00 AM Storm (`PHASE_PLAYING`)** — Survive 5 escalating nights against 5 distinct mimic archetypes (including the animated 4-armed `assets/shadow_intruder.stl`).
+5. **Interior Room Isolation & Furniture-Disguise Mimics** — Every room has 2 hinged interior doors (`E` open/close). Collecting that room's **single unique key** lets you **deadlock BOTH doors** of that room (`K`). If a mimic disguises itself as a piece of furniture and you grab it (`G`), it erupts (`SCARE_FURNITURE_MIMIC`) and chases you — lure it into a room, close & deadlock all doors of that room to trap it (`MSTATE_TRAPPED`). Trapping a mimic inside the **Switchboard Room** keeps it contained, **but blocks breaker access** until you release and re-trap it elsewhere!
 
 ## Controls
-- `WASD` / Arrow Keys: Move • `Shift`: Sprint • `Space`: Jump (reach Ceiling Attic Hatch)
-- `Mouse`: Look (Pointer Lock with drag fallback)
-- `E` / Left-Click: Interact, chores, pickups, Front Door keypad, lock/board entries
-- `G`: Grab / drop furniture • `Z` / `C`: Rotate 90° • `T`: Stack / unstack furniture
-- `1` / `2` / `3`: Engage Ceiling Attic Hatch bolts (L / C / R) **while jumping**
-- `X` / Right-Click: Fire Home-Defense Gun (staggers mimics, emits loud noise ping)
-- `Q`: Peek for mimic tells • `O`: Open door (risky — instant breach if a mimic is outside)
-- `F`: Flashlight • `Tab`: Toggle Floor Plan Minimap • `Shift+Space`: Skip Chores / Prep
-- `V`: Camera View • `M`: Mute • `R`: Restart
+- **WASD** — Move
+- **Mouse** (Pointer Lock / drag fallback) or **← / →** — Look
+- **Shift** — Sprint
+- **P** — Toggle Phone SMS UI (read front door code & Mum's messages)
+- **E / Click** — Interact, pick up supplies/keys, open/close interior doors, open Front Door keypad
+- **K** — Deadlock / unlock deadlock on a closed interior room door (requires matching room key)
+- **G** — Grab / drop moveable furniture (requires at least 1 lockdown supply collected)
+- **Z / C** — Rotate grabbed furniture 90°
+- **T** — Stack / unstack grabbed furniture
+- **X / Right-Click** — Fire Home-Defense Gun
+- **Q** — Peek for mimic tells
+- **O** — Open exterior door (risky!)
+- **F** — Toggle flashlight
+- **Space** — Jump (reach the overhead hallway ceiling attic hatch bolts)
+- **1 / 2 / 3** — Engage attic hatch bolts in order while airborne
+- **Shift + Space** — Skip opening phase / prep countdown
+- **Tab** — Toggle floor plan minimap
+- **V** — Toggle First-Person / Over-Shoulder view
+- **M** — Toggle sound
 
-## Development & Tests
+## Checks & Tests
 ```bash
 npm run check
 npm test
-npm run dev
 ```

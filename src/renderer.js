@@ -9,6 +9,8 @@ import {
   PHASE_NIGHT_CLEAR,
   PHASE_LOSE,
   PHASE_CHORES,
+  PHASE_DELIVERY,
+  PHASE_DISHES,
   CAM_OVER_SHOULDER,
   ENTRY_WINDOW,
   ENTRY_BREAKER,
@@ -16,6 +18,9 @@ import {
   MSTATE_APPROACHING,
   MSTATE_LURING,
   MSTATE_ATTACKING,
+  MSTATE_DISGUISED,
+  MSTATE_CHASING,
+  MSTATE_TRAPPED,
   SCARE_BREACH_KILL,
   SCARE_OPENED_DOOR,
   SCARE_HALLWAY_SILHOUETTE,
@@ -25,6 +30,7 @@ import { createTextureBundle } from './textures.js';
 import {
   buildHouseAndYard,
   buildEntryPointMeshes,
+  buildInteriorDoorMeshes,
   buildMoveableFurnitureMeshes,
   buildPickupMeshes,
   buildChoreMarkers,
@@ -109,6 +115,7 @@ export function createRendererContext(canvas, state) {
 
   buildHouseAndYard(scene, textures);
   const entryHandles = buildEntryPointMeshes(scene, state.entryPoints, textures);
+  const interiorDoorHandles = buildInteriorDoorMeshes(scene, state.interiorDoors, textures);
   const furnitureHandles = buildMoveableFurnitureMeshes(scene, state.furniture, textures);
   const pickupHandles = buildPickupMeshes(scene, state.pickups);
   const choreHandles = buildChoreMarkers(scene, state.chores);
@@ -209,6 +216,7 @@ export function createRendererContext(canvas, state) {
     lamps,
     flashlight,
     entryHandles,
+    interiorDoorHandles,
     furnitureHandles,
     pickupHandles,
     choreHandles,
@@ -292,6 +300,7 @@ export function renderScene(ctx, state, dt) {
     lamps,
     flashlight,
     entryHandles,
+    interiorDoorHandles,
     furnitureHandles,
     pickupHandles,
     choreHandles,
@@ -307,7 +316,7 @@ export function renderScene(ctx, state, dt) {
   const isDawn = state.phase === PHASE_WIN || state.phase === PHASE_NIGHT_CLEAR;
 
   rain.lines.visible = !isDawn;
-  if (!isDawn) updateRain(rain, dt, state.prepActive ? 0.2 : state.stormIntensity || 0.5);
+  if (!isDawn) updateRain(rain, dt, (state.prepActive || state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES) ? 0.22 : state.stormIntensity || 0.5);
 
   // Subtle floating dust motes indoors
   dust.points.rotation.y = state.simTime * 0.015;
@@ -396,6 +405,48 @@ export function renderScene(ctx, state, dt) {
       h.bodyMat.emissive.setHex(0x000000);
       h.bodyMat.emissiveIntensity = 0.0;
     }
+
+    // Subtle mimic disguise tell: faint breathing twitch & offset shiver (brightens on lightning!)
+    let disguisedMonster = null;
+    for (let mi = 0; mi < state.monsters.length; mi++) {
+      const m = state.monsters[mi];
+      if (m.active && m.aiState === MSTATE_DISGUISED && m.disguisedFurnitureId === f.id) {
+        disguisedMonster = m;
+        break;
+      }
+    }
+    if (disguisedMonster) {
+      const breath = 1.0 + Math.sin(state.simTime * 3.8 + f.id) * 0.018;
+      const twitch = Math.sin(state.simTime * 17.5) > 0.94 ? 0.032 : 0;
+      h.group.position.x += twitch;
+      h.group.scale.set(breath, 1.0 + Math.sin(state.simTime * 3.8 + f.id) * 0.028, breath);
+      if (state.lightningFlash > 0.25) {
+        h.bodyMat.emissive.setHex(0x3a0e0e);
+        h.bodyMat.emissiveIntensity = state.lightningFlash * 0.65;
+      }
+    } else {
+      h.group.scale.set(1, 1, 1);
+    }
+  }
+
+  // Sync hinged interior room doors (open swing, deadlock bolt, LED, trapped thump)
+  if (state.interiorDoors && interiorDoorHandles) {
+    for (let i = 0; i < state.interiorDoors.length; i++) {
+      const d = state.interiorDoors[i];
+      const h = interiorDoorHandles[i];
+      if (!h) continue;
+      h.pivot.rotation.y = (d.openAngle || 0) * (Math.PI * 0.48) * h.hingeDir;
+      h.bolt.visible = d.deadlocked;
+      h.bolt.material.color.setHex(d.thumpTimer > 0 ? 0xff4d4d : 0x2dd4bf);
+      if (d.deadlocked) h.statusLed.material.color.setHex(0x2dd4bf);
+      else if (!d.open) h.statusLed.material.color.setHex(0xfbbf24);
+      else h.statusLed.material.color.setHex(0x475569);
+      h.group.position.set(
+        d.x + (d.thumpTimer > 0 ? Math.sin(state.simTime * 55) * 0.04 : 0),
+        0,
+        d.z
+      );
+    }
   }
 
 
@@ -425,8 +476,8 @@ export function renderScene(ctx, state, dt) {
   for (let i = 0; i < state.chores.length; i++) {
     const c = state.chores[i];
     const h = choreHandles[i];
-    const show = state.phase === PHASE_CHORES && !c.completed;
-    h.group.visible = show || (h.key === 'delivery' && !state.deliveryAccepted && state.phase === PHASE_CHORES);
+    const show = ((state.phase === PHASE_DELIVERY && c.key === 'delivery') || (state.phase === PHASE_DISHES && c.key === 'dishes') || state.phase === PHASE_CHORES) && !c.completed;
+    h.group.visible = show || (h.key === 'delivery' && !state.deliveryAccepted);
     if (h.diamond) {
       h.diamond.visible = show;
       h.diamond.position.y = 1.2 + Math.sin(state.simTime * 3.5 + i) * 0.14;
@@ -452,7 +503,9 @@ export function renderScene(ctx, state, dt) {
       state.breachMonsterKind === m.kind;
 
     const showForHallway = rig.isShadowSTL && isHallwayScare;
-    rig.root.visible = isBreachTarget || showForHallway || (state.phase !== PHASE_CHORES && !state.prepActive && m.active && !m.flickerHidden);
+    const isOpening = state.phase === PHASE_DELIVERY || state.phase === PHASE_DISHES || state.phase === PHASE_CHORES;
+    const isHiddenDisguise = m.aiState === MSTATE_DISGUISED;
+    rig.root.visible = isBreachTarget || showForHallway || (!isOpening && !state.prepActive && m.active && !m.flickerHidden && !isHiddenDisguise);
     if (!rig.root.visible) continue;
 
     if (showForHallway) {

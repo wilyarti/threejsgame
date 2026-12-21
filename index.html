@@ -22,10 +22,10 @@
     <!-- Title Overlay -->
     <div id="title-overlay" class="overlay">
       <div class="card">
-        <div class="eyebrow">CHORES • 60s LOCKDOWN • 3:14 AM STORM</div>
+        <div class="eyebrow">DELIVERY • DISHES • 60s LOCKDOWN • 3:14 AM STORM</div>
         <h1>DON'T LET THEM IN</h1>
         <p class="subtitle">
-          <em>Don't Open the Door.</em> Finish Mum's chores before her urgent text hits—then use 60 seconds to scavenge batteries, hammer &amp; nails, planks, and the home-defense gun while locking down the house.
+          <em>Don't Open the Door.</em> Check your phone [P] for the front door code to accept your delivery, wash the dishes, then survive the 60-second lockdown: grab room keys [K], weapons, and supplies—and beware mimics disguised as furniture.
         </p>
         <div class="controls-grid">
           <div><kbd>WASD</kbd> Move</div>
@@ -37,6 +37,7 @@
           <div><kbd>Q</kbd> Peek for Mimic Tells</div>
           <div><kbd>O</kbd> Open Door (Risky!)</div>
           <div><kbd>F</kbd> Flashlight</div>
+          <div><kbd>P</kbd> Phone SMS • <kbd>K</kbd> Deadlock Door</div>
           <div><kbd>Tab</kbd> Toggle Floor Plan</div>
           <div><kbd>Space</kbd> Jump • <kbd>1/2/3</kbd> Attic Bolts</div>
           <div><kbd>V</kbd> Camera View</div>
@@ -67,13 +68,17 @@
           <span id="inv-hammer" class="inv-pill inv-missing">🔨 —</span>
           <span id="inv-planks" class="inv-pill inv-missing">🪵 0</span>
           <span id="inv-gun" class="inv-pill inv-missing">🔫 —</span>
+          <span id="inv-key-liv" class="inv-pill inv-missing key-liv">🔑 LIV</span>
+          <span id="inv-key-kit" class="inv-pill inv-missing key-kit">🔑 KIT</span>
+          <span id="inv-key-bed" class="inv-pill inv-missing key-bed">🔑 BED</span>
+          <span id="inv-key-util" class="inv-pill inv-missing key-util">🔑 SWI</span>
         </div>
       </div>
 
       <!-- Mum's Chores Checklist (PHASE_CHORES) -->
       <div id="chores-panel" class="chores-panel hidden">
         <div class="chores-head">
-          <span>MUM'S CHORES</span>
+          <span id="chores-title">OPENING TASK</span>
           <button id="btn-skip-chores" class="btn-skip-prep" type="button">Skip [Shift+Space]</button>
         </div>
         <ul id="chores-list" class="chores-list"></ul>
@@ -96,6 +101,7 @@
       </div>
 
       <div class="hud-top-right">
+        <button id="btn-phone" class="btn-chip" type="button">Phone [P]</button>
         <button id="btn-map" class="btn-chip" type="button">Map [Tab]</button>
         <button id="btn-cam" class="btn-chip" type="button">View [V]</button>
         <button id="btn-mute" class="btn-chip" type="button">Sound: ON [M]</button>
@@ -143,6 +149,20 @@
           <span>Threat</span>
           <div class="track"><div id="bar-threat" class="fill fill-threat"></div></div>
         </div>
+      </div>
+    </div>
+
+    <!-- Toggleable Phone SMS Overlay [P] -->
+    <div id="phone-overlay" class="overlay hidden">
+      <div class="phone-device">
+        <div class="phone-device-top">
+          <span>2:56 AM</span>
+          <span class="phone-notch"></span>
+          <span>5G • 74%</span>
+        </div>
+        <div class="phone-device-header">MESSAGES</div>
+        <div id="phone-thread" class="phone-thread"></div>
+        <button id="btn-phone-close" class="btn-skip-prep" type="button" style="width:100%;margin-top:10px;">Close Phone [P / Esc]</button>
       </div>
     </div>
 

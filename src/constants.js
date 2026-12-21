@@ -21,8 +21,10 @@ export const PHASE_PLAYING = 1;
 export const PHASE_NIGHT_CLEAR = 2;
 export const PHASE_WIN = 3;
 export const PHASE_LOSE = 4;
-export const PHASE_CHORES = 5;
-export const PHASE_PREP = 6;
+export const PHASE_CHORES = 5;     // legacy alias kept for compatibility
+export const PHASE_PREP = 6;       // 60s lockdown scavenge countdown
+export const PHASE_DELIVERY = 7;   // Part 1: gated start until phone code unlocked & delivery accepted
+export const PHASE_DISHES = 8;     // Part 2: wash the dishes until randomized SMS alert triggers lockdown
 
 // Camera modes
 export const CAM_FIRST_PERSON = 0;
@@ -40,6 +42,7 @@ export const PLAYER_MAX_STAMINA = 100;
 export const PLAYER_STAMINA_DRAIN = 28;
 export const PLAYER_STAMINA_REGEN = 18;
 export const INTERACT_RANGE = 3.2;
+export const INTERIOR_DOOR_RANGE = 2.65;
 export const CHORE_RANGE = 2.6;
 export const PICKUP_RANGE = 2.5;
 export const FURNITURE_GRAB_RANGE = 2.65;
@@ -60,6 +63,7 @@ export const PICKUP_HAMMER = 1;
 export const PICKUP_PLANKS = 2;
 export const PICKUP_GUN = 3;
 export const PICKUP_AMMO = 4;
+export const PICKUP_KEY = 5;
 
 // Roster of 5 distinct mimic entity archetypes
 export const MONSTER_EYELESS = 0;
@@ -139,6 +143,9 @@ export const MSTATE_APPROACHING = 2;
 export const MSTATE_LURING = 3;
 export const MSTATE_ATTACKING = 4;
 export const MSTATE_RETREATING = 5;
+export const MSTATE_DISGUISED = 6;
+export const MSTATE_CHASING = 7;
+export const MSTATE_TRAPPED = 8;
 
 // Jump-scare event types
 export const SCARE_NONE = 0;
@@ -151,6 +158,7 @@ export const SCARE_FALSE_KNOCK = 6;
 export const SCARE_BREACH_KILL = 7;
 export const SCARE_OPENED_DOOR = 8;
 export const SCARE_LIGHTNING_REVEAL = 9;
+export const SCARE_FURNITURE_MIMIC = 10;
 
 // Audio event types pushed into state.audioQueue
 export const AUDIO_LOCK = 1;
@@ -182,6 +190,11 @@ export const AUDIO_KEYPAD_BEEP = 26;
 export const AUDIO_KEYPAD_OK = 27;
 export const AUDIO_KEYPAD_ERR = 28;
 export const AUDIO_HATCH_CLATTER = 29;
+export const AUDIO_DOOR_TOGGLE = 30;
+export const AUDIO_DEADLOCK = 31;
+export const AUDIO_ROOM_SEALED = 32;
+export const AUDIO_MIMIC_ERUPT = 33;
+export const AUDIO_WATER_RUN = 34;
 
 // Limits for flat arrays
 export const MAX_PLAYERS = 4;

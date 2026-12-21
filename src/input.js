@@ -1,6 +1,6 @@
 // Input capture layer with Pointer Lock + graceful drag-to-look & arrow-key fallback.
-// Includes [G] Grab/Move Furniture, [X]/Right-Click Fire Gun, [Space] Skip Chores/Prep,
-// [Tab] Toggle Floor Plan Minimap, [O] Open/Check Door, and [N]/Enter next-night advance.
+// Includes [P] Phone SMS UI, [K] Deadlock Interior Door, [G] Grab/Move Furniture,
+// [X]/Right-Click Fire Gun, [Space] Jump, [Shift+Space] Skip, [Tab] Minimap, [O] Open Door.
 
 export function bindInputListeners(canvas, input, callbacks = {}) {
   let isDragging = false;
@@ -14,6 +14,11 @@ export function bindInputListeners(canvas, input, callbacks = {}) {
       if (!e.repeat && callbacks.onToggleMinimap) callbacks.onToggleMinimap();
       return;
     }
+    if (code === 'KeyP' && !e.repeat) {
+      e.preventDefault();
+      if (callbacks.onTogglePhone) callbacks.onTogglePhone();
+      return;
+    }
     if (code === 'Space') {
       e.preventDefault();
       if (!e.repeat) {
@@ -22,6 +27,7 @@ export function bindInputListeners(canvas, input, callbacks = {}) {
       }
       return;
     }
+    if (code === 'KeyK' && !e.repeat) input.deadlockJustPressed = true;
     if (code === 'KeyZ' && !e.repeat) input.rotateLeftJustPressed = true;
     if (code === 'KeyC' && !e.repeat) input.rotateRightJustPressed = true;
     if (code === 'KeyT' && !e.repeat) input.stackFurnitureJustPressed = true;
@@ -167,6 +173,7 @@ export function clearInputFrameDeltas(input) {
   input.mouseDeltaX = 0;
   input.mouseDeltaY = 0;
   input.interactJustPressed = false;
+  input.deadlockJustPressed = false;
   input.peepJustPressed = false;
   input.openDoorJustPressed = false;
   input.grabFurnitureJustPressed = false;

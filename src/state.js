@@ -1,26 +1,26 @@
-// Casey Muratori-style flat state structs for Lockdown Night.
+// Flat Casey Muratori-style state structs for "DON'T LET THEM IN" (Don't Open the Door).
 // All simulation state lives in plain objects and TypedArrays inside createGameState().
-// Players are stored in an array so multiplayer adapters can plug straight into state.players[].
 
 import {
   PHASE_TITLE,
   CAM_FIRST_PERSON,
   PLAYER_MAX_STAMINA,
-  MONSTER_CLOWN,
-  MONSTER_WENDIGO,
+  NIGHT_START_MINUTES,
+  NIGHT_END_MINUTES,
+  MAX_STORY_NIGHTS,
+  MONSTER_COUNT,
+  MONSTER_DEFS,
+  MONSTER_EYELESS,
+  MSTATE_INACTIVE,
   MSTATE_STALKING,
   SCARE_NONE,
-  ENTRY_DOOR,
-  ENTRY_WINDOW,
-  ENTRY_HATCH,
   ENTRY_BREAKER,
   MAX_AUDIO_EVENTS,
   MAX_ENTRY_POINTS,
-  MAX_MONSTERS,
 } from './constants.js';
 import { ENTRY_POINT_DEFS } from './houseLayout.js';
 
-export function createPlayerEntity(id, x = 0, z = 2.2) {
+export function createPlayerEntity(id, x = 0, z = 3.0) {
   return {
     id,
     active: id === 0,
@@ -29,7 +29,7 @@ export function createPlayerEntity(id, x = 0, z = 2.2) {
     z,
     vx: 0,
     vz: 0,
-    yaw: 0, // forward = (-sin(yaw), -cos(yaw)) -> yaw=0 faces NORTH down the hallway
+    yaw: 0, // forward = (-sin(yaw), -cos(yaw)) -> faces north down hallway
     pitch: -0.04,
     stamina: PLAYER_MAX_STAMINA,
     isSprinting: false,
@@ -40,7 +40,6 @@ export function createPlayerEntity(id, x = 0, z = 2.2) {
     battery: 100,
     sanity: 100,
     roomName: 'Hallway',
-    // Interaction state
     lookingAtEntryId: -1,
     interactHoldProgress: 0,
     interactHolding: false,
@@ -61,6 +60,7 @@ export function createInputState() {
     interactJustPressed: false,
     peep: false,
     peepJustPressed: false,
+    openDoorJustPressed: false, // 'O' key — tempting/risky "Don't Open the Door" action!
     turnLeft: false,
     turnRight: false,
     flashlightJustToggled: false,
@@ -86,59 +86,68 @@ export function createEntryPointState(def) {
     outsideX: def.outsideX,
     outsideZ: def.outsideZ,
     maxBoards: def.maxBoards,
-    // Interactive security state
-    locked: def.kind === ENTRY_BREAKER ? true : false,
-    shuttersClosed: false, // for windows
-    boards: 0,             // 0..maxBoards
-    integrity: 100,        // 0..100 (cracks & breaks down under monster attack)
+    // Security state
+    locked: def.kind === ENTRY_BREAKER,
+    shuttersClosed: false,
+    boards: 0,
+    integrity: 100,
     cracked: false,
-    // Breaker-specific
     powerOn: def.kind === ENTRY_BREAKER,
-    // Telemetry & AI tracking
-    monsterPressure: 0,    // 0..1 visual warning / rattle
+    // Mimic / lure state
+    monsterPressure: 0,
     lastCheckedTime: -99,
-    checkCountWindow: 0,   // repeated checks
+    checkCountWindow: 0,
     breached: false,
     rattleTimer: 0,
-    peepMonsterVisible: -1, // -1 none, 0 clown, 1 wendigo
+    peepMonsterVisible: -1,  // -1 none, 0..4 MONSTER_*
+    mimicPleaText: '',
+    mimicPleaActive: false,
+    mimicRevealTimer: 0,     // >0 when peeked or caught in lightning flash
+    mimicTellText: '',
   };
 }
 
-export function createMonsterState(id, kind, x, z) {
+export function createMonsterState(kind, startX, startZ, waypointIdx, nightNumber) {
+  const def = MONSTER_DEFS[kind];
+  const active = nightNumber >= def.introNight;
   return {
-    id,
+    id: kind,
     kind,
-    name: kind === MONSTER_CLOWN ? 'Smiling Clown' : 'Antlered Wendigo',
-    aiState: MSTATE_STALKING,
-    x,
+    name: def.name,
+    introNight: def.introNight,
+    active,
+    aiState: active ? MSTATE_STALKING : MSTATE_INACTIVE,
+    x: startX,
     y: 0,
-    z,
+    z: startZ,
     yaw: 0,
     targetEntryId: -1,
-    waypointIdx: id === 0 ? 1 : 6,
-    stateTimer: kind === MONSTER_CLOWN ? 7.5 : 5.5,
-    attackCooldown: 3.0,
-    aggression: 0.2,
-    visible: true,
+    waypointIdx,
+    stateTimer: 3.5 + kind * 1.4,
+    attackCooldown: 2.6,
+    aggression: 0.18,
+    visible: active,
     peekingAtEntryId: -1,
     walkPhase: 0,
-    // Scare override positioning (used briefly during scare flashes)
+    lurePleaIndex: 0,
+    // Scare override positioning
     scareOverrideTimer: 0,
-    scareX: x,
+    scareX: startX,
     scareY: 0,
-    scareZ: z,
+    scareZ: startZ,
     scareYaw: 0,
+    // Flicker timer (used by Shadow Intruder)
+    flickerHidden: false,
   };
 }
 
 export function createAudioEventQueue() {
-  // Flat ring/array buffer so simulation never depends on Web Audio API.
   return {
     count: 0,
     types: new Uint8Array(MAX_AUDIO_EVENTS),
-    pans: new Float32Array(MAX_AUDIO_EVENTS),     // -1 left .. +1 right
-    volumes: new Float32Array(MAX_AUDIO_EVENTS),  // 0..1
-    pitches: new Float32Array(MAX_AUDIO_EVENTS),  // multiplier
+    pans: new Float32Array(MAX_AUDIO_EVENTS),
+    volumes: new Float32Array(MAX_AUDIO_EVENTS),
+    pitches: new Float32Array(MAX_AUDIO_EVENTS),
   };
 }
 
@@ -152,42 +161,61 @@ export function pushAudioEvent(state, type, pan = 0, volume = 0.8, pitch = 1.0) 
   q.pitches[idx] = pitch;
 }
 
-export function createGameState(seed = Date.now() >>> 0) {
+const MONSTER_SPAWNS = [
+  [-11.5, 10.5, 1],  // Eyeless Creature
+  [11.5, 10.5, 8],   // Shadow Intruder
+  [-13.0, -4.5, 3],  // Mimic Clown
+  [13.0, -9.5, 6],   // Antlered Mimic
+  [0.0, 13.5, 0],    // Neighbor Mimic (starts near front yard)
+];
+
+export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
   const entryPoints = new Array(MAX_ENTRY_POINTS);
   for (let i = 0; i < ENTRY_POINT_DEFS.length; i++) {
     entryPoints[i] = createEntryPointState(ENTRY_POINT_DEFS[i]);
   }
 
-  const monsters = new Array(MAX_MONSTERS);
-  monsters[0] = createMonsterState(0, MONSTER_CLOWN, -12.5, 9.5);
-  monsters[1] = createMonsterState(1, MONSTER_WENDIGO, 12.5, -9.5);
+  const monsters = new Array(MONSTER_COUNT);
+  for (let k = 0; k < MONSTER_COUNT; k++) {
+    const [sx, sz, wp] = MONSTER_SPAWNS[k];
+    monsters[k] = createMonsterState(k, sx, sz, wp, nightNumber);
+  }
 
   const players = [createPlayerEntity(0, 0.0, 3.0)];
+  const stormIntensity = Math.min(1.0, 0.45 + (nightNumber - 1) * 0.14);
 
   return {
     phase: PHASE_TITLE,
-    simTime: 0,            // elapsed play time (seconds)
+    nightNumber,
+    maxStoryNights: MAX_STORY_NIGHTS,
+    simTime: 0,
     tickCount: 0,
-    nightProgress: 0,      // 0.0 (12:00 AM) -> 1.0 (6:00 AM)
+    nightProgress: 0, // 0.0 (3:14 AM) -> 1.0 (6:00 AM)
     rng: { seed: seed >>> 0 || 0x12345678 },
 
-    // Core survival stats
-    threatLevel: 0.15,     // 0..1
-    houseIntegrity: 100,   // average integrity of doors/windows/hatch
+    // Stats & progression tracking
+    tricksResisted: 0,
+    doorsOpenedUnsafe: 0,
+    threatLevel: 0.18,
+    houseIntegrity: 100,
     powerOn: true,
-    breakerTripTimer: 26,  // seconds until breaker might trip
-    lampFlicker: 1.0,      // 0..1 global flicker multiplier
-    lampBlackoutTimer: 0,  // brief scare blackout
-    lightningFlash: 0,     // 0..1 occasional moonlight storm flash
-    nextLightningTimer: 11,
-    nextCreakTimer: 7,
+    breakerTripTimer: Math.max(18, 30 - nightNumber * 2.4),
+    lampFlicker: 1.0,
+    lampBlackoutTimer: 0,
 
-    // Clock / metronome state (used by procedural audio)
+    // Heavy storm state
+    stormIntensity,
+    lightningFlash: 0,
+    nextLightningTimer: 7.5,
+    pendingThunderDelay: 0,
+    nextCreakTimer: 6.5,
+
+    // Clock / metronome state
     clockTempo: 1.0,
-    clockStoppedTimer: 0,  // drops dead silent right before danger!
+    clockStoppedTimer: 0,
     clockSkipNext: false,
 
-    // Camera & UI flags
+    // UI & camera
     cameraMode: CAM_FIRST_PERSON,
     muted: false,
     photosensitiveMode: false,
@@ -195,20 +223,18 @@ export function createGameState(seed = Date.now() >>> 0) {
     statusMessageTimer: 0,
     loseReason: '',
     breachEntryId: -1,
-    breachMonsterKind: MONSTER_CLOWN,
+    breachMonsterKind: MONSTER_EYELESS,
     cameraShake: 0,
 
     // Multiplayer-ready flat players array
     localPlayerId: 0,
     players,
 
-    // Interactive house systems
+    // Interactive house systems & 5-entity mimic roster
     entryPoints,
-
-    // Monster entities
     monsters,
 
-    // Unpredictable input-driven jump scare telemetry & state
+    // Input-driven jump scare telemetry & state
     scareTelemetry: {
       stillnessDuration: 0,
       mouseWhipSpeed: 0,
@@ -230,37 +256,45 @@ export function createGameState(seed = Date.now() >>> 0) {
       duration: 0,
       intensity: 0,
       entryId: -1,
-      monsterKind: MONSTER_CLOWN,
-      globalCooldown: 5.5,
-      // Per-event cooldowns indexed by SCARE_* enum
-      cooldowns: new Float32Array(8),
-      // Screen overlay flash (0..1)
+      monsterKind: MONSTER_EYELESS,
+      globalCooldown: 5.0,
+      cooldowns: new Float32Array(12),
       flashAlpha: 0,
       silhouetteFlash: 0,
       silhouetteZ: -5.2,
     },
 
-    // Pending procedural audio events drained by audio.js each frame
     audioQueue: createAudioEventQueue(),
   };
 }
 
-export function resetGameState(state, seed = (Date.now() ^ (Math.random() * 0xffffffff)) >>> 0) {
+export function resetForNight(state, nightNumber = 1, seed = (Date.now() ^ (Math.random() * 0xffffffff)) >>> 0) {
   const keepMuted = state.muted;
   const keepPhoto = state.photosensitiveMode;
   const keepCam = state.cameraMode;
-  const fresh = createGameState(seed);
+  const fresh = createGameState(seed, nightNumber);
   fresh.muted = keepMuted;
   fresh.photosensitiveMode = keepPhoto;
   fresh.cameraMode = keepCam;
-  fresh.phase = PHASE_TITLE;
   Object.assign(state, fresh);
   return state;
 }
 
+export function resetGameState(state, seed = (Date.now() ^ (Math.random() * 0xffffffff)) >>> 0) {
+  return resetForNight(state, 1, seed);
+}
+
+export function getActiveMimicCount(state) {
+  let n = 0;
+  for (let i = 0; i < state.monsters.length; i++) {
+    if (state.monsters[i].active) n++;
+  }
+  return n;
+}
+
 export function isEntrySecured(entry) {
   if (entry.kind === ENTRY_BREAKER) return entry.powerOn;
-  if (entry.kind === ENTRY_WINDOW) return entry.shuttersClosed && entry.boards > 0;
+  if (entry.kind === 1) return entry.shuttersClosed && entry.boards > 0;
   return entry.locked && entry.boards > 0;
 }
 
@@ -268,7 +302,7 @@ export function getEntrySecurityScore(entry) {
   if (entry.kind === ENTRY_BREAKER) return entry.powerOn ? 1 : 0;
   if (entry.breached) return 0;
   let score = 0;
-  if (entry.kind === ENTRY_WINDOW) {
+  if (entry.kind === 1) {
     if (entry.shuttersClosed) score += 0.45;
   } else {
     if (entry.locked) score += 0.45;
@@ -280,19 +314,20 @@ export function getEntrySecurityScore(entry) {
 }
 
 export function getClockLabel(nightProgress) {
-  const totalMinutes = Math.floor(Math.min(1, Math.max(0, nightProgress)) * 360);
+  const clamped = Math.min(1, Math.max(0, nightProgress));
+  const totalMinutes = Math.floor(
+    NIGHT_START_MINUTES + clamped * (NIGHT_END_MINUTES - NIGHT_START_MINUTES)
+  );
   const hour24 = Math.floor(totalMinutes / 60);
   const min = totalMinutes % 60;
-  const displayHour = hour24 === 0 ? 12 : hour24;
   const mm = min < 10 ? `0${min}` : `${min}`;
-  return `${displayHour}:${mm} AM`;
+  return `${hour24}:${mm} AM`;
 }
 
 export function computeStereoPan(player, worldX, worldZ) {
   const dx = worldX - player.x;
   const dz = worldZ - player.z;
   const dist = Math.hypot(dx, dz) || 1;
-  // forward = (-sin(yaw), -cos(yaw)), right = (cos(yaw), -sin(yaw))
   const rightX = Math.cos(player.yaw);
   const rightZ = -Math.sin(player.yaw);
   const dot = (dx * rightX + dz * rightZ) / dist;

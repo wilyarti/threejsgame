@@ -1,5 +1,5 @@
 // Input capture layer with Pointer Lock + graceful drag-to-look & arrow-key fallback.
-// Writes directly into the flat InputState struct and clears per-tick deltas cleanly.
+// Includes [O] Open/Check Door (tempting mimic trigger) and [N]/Enter next-night advance.
 
 export function bindInputListeners(canvas, input, callbacks = {}) {
   let isDragging = false;
@@ -23,10 +23,14 @@ export function bindInputListeners(canvas, input, callbacks = {}) {
       if (!input.peep) input.peepJustPressed = true;
       input.peep = true;
     }
+    if (code === 'KeyO' && !e.repeat) {
+      input.openDoorJustPressed = true;
+    }
     if (code === 'KeyF' && !e.repeat) input.flashlightJustToggled = true;
     if (code === 'KeyV' && !e.repeat) input.cameraJustToggled = true;
     if (code === 'KeyM' && !e.repeat && callbacks.onToggleMute) callbacks.onToggleMute();
     if (code === 'KeyR' && !e.repeat && callbacks.onRestart) callbacks.onRestart();
+    if ((code === 'KeyN' || code === 'Enter') && !e.repeat && callbacks.onNextNight) callbacks.onNextNight();
   }
 
   function onKeyUp(e) {
@@ -81,17 +85,13 @@ export function bindInputListeners(canvas, input, callbacks = {}) {
   function onMouseUp(e) {
     if (e.button === 0) {
       isDragging = false;
-      if (document.pointerLockElement === canvas) {
-        input.interact = false;
-      }
+      if (document.pointerLockElement === canvas) input.interact = false;
     }
   }
 
   function onPointerLockChange() {
     input.pointerLocked = document.pointerLockElement === canvas;
-    if (!input.pointerLocked) {
-      isDragging = false;
-    }
+    if (!input.pointerLocked) isDragging = false;
   }
 
   function onBlur() {
@@ -131,6 +131,7 @@ export function clearInputFrameDeltas(input) {
   input.mouseDeltaY = 0;
   input.interactJustPressed = false;
   input.peepJustPressed = false;
+  input.openDoorJustPressed = false;
   input.flashlightJustToggled = false;
   input.cameraJustToggled = false;
 }

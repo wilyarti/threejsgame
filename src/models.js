@@ -1,5 +1,6 @@
-// Procedural Roblox-style blocky 3D model builders.
-// Clean primitive BoxGeometry / CylinderGeometry / SphereGeometry rigs — zero external 3D assets.
+// Procedural Roblox-style blocky 3D model builders for "DON'T LET THEM IN".
+// Includes all 5 mimic entity rigs: Pale Eyeless Creature, Shadow Intruder,
+// Mimic Clown, Antlered Mimic, and Neighbor Mimic.
 
 import * as THREE from 'three';
 import { ENTRY_DOOR, ENTRY_WINDOW, ENTRY_HATCH, ENTRY_BREAKER } from './constants.js';
@@ -69,11 +70,124 @@ export function buildPlayerRig(textures, shirtColor = 0x2d68c4) {
   rightLegPivot.add(rightLeg);
   root.add(rightLegPivot);
 
-  return { root, head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot };
+  return { root, head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot, faceY: 2.0 };
+}
+
+export function buildEyelessRig() {
+  // 1) Pale Eyeless Creature — iconic blank pale humanoid with no eyes & long arms
+  const root = new THREE.Group();
+  const paleMat = new THREE.MeshStandardMaterial({
+    color: 0xe6e8eb,
+    emissive: 0x1e222a,
+    emissiveIntensity: 0.35,
+    roughness: 0.45,
+  });
+  const socketMat = new THREE.MeshStandardMaterial({ color: 0xc8ccd4, roughness: 0.8 });
+
+  const torso = makeBox(0.76, 1.38, 0.42, paleMat);
+  torso.position.y = 1.68;
+  root.add(torso);
+
+  const head = makeBox(0.62, 0.72, 0.56, paleMat);
+  head.position.y = 2.72;
+  root.add(head);
+
+  // Faint recessed pale dimples — eerily NO eyes
+  const dimpleL = makeBox(0.14, 0.1, 0.04, socketMat, false, false);
+  dimpleL.position.set(-0.14, 2.78, 0.27);
+  const dimpleR = dimpleL.clone();
+  dimpleR.position.x = 0.14;
+  root.add(dimpleL, dimpleR);
+
+  const subtleGlow = new THREE.PointLight(0xdce6f5, 1.4, 3.8);
+  subtleGlow.position.set(0, 2.65, 0.48);
+  root.add(subtleGlow);
+
+  const leftArmPivot = new THREE.Group();
+  leftArmPivot.position.set(-0.56, 2.25, 0);
+  const leftArm = makeBox(0.28, 1.45, 0.28, paleMat);
+  leftArm.position.y = -0.68;
+  leftArmPivot.add(leftArm);
+  root.add(leftArmPivot);
+
+  const rightArmPivot = new THREE.Group();
+  rightArmPivot.position.set(0.56, 2.25, 0);
+  const rightArm = makeBox(0.28, 1.45, 0.28, paleMat);
+  rightArm.position.y = -0.68;
+  rightArmPivot.add(rightArm);
+  root.add(rightArmPivot);
+
+  const leftLegPivot = new THREE.Group();
+  leftLegPivot.position.set(-0.22, 1.0, 0);
+  const leftLeg = makeBox(0.3, 1.0, 0.32, paleMat);
+  leftLeg.position.y = -0.5;
+  leftLegPivot.add(leftLeg);
+  root.add(leftLegPivot);
+
+  const rightLegPivot = new THREE.Group();
+  rightLegPivot.position.set(0.22, 1.0, 0);
+  const rightLeg = makeBox(0.3, 1.0, 0.32, paleMat);
+  rightLeg.position.y = -0.5;
+  rightLegPivot.add(rightLeg);
+  root.add(rightLegPivot);
+
+  return { root, head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot, faceY: 2.72 };
+}
+
+export function buildShadowRig() {
+  // 2) Shadow Intruder — tall dark void silhouette that flickers between frames
+  const root = new THREE.Group();
+  const voidMat = new THREE.MeshBasicMaterial({ color: 0x050508 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xf4f7ff });
+
+  const torso = makeBox(0.74, 1.56, 0.34, voidMat, false, false);
+  torso.position.y = 1.88;
+  root.add(torso);
+
+  const head = makeBox(0.56, 0.64, 0.44, voidMat, false, false);
+  head.position.y = 2.98;
+  root.add(head);
+
+  // Pinprick faint white eyes
+  const eyeL = makeBox(0.08, 0.06, 0.04, eyeMat, false, false);
+  eyeL.position.set(-0.13, 3.02, 0.23);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.13;
+  root.add(eyeL, eyeR);
+
+  const leftArmPivot = new THREE.Group();
+  leftArmPivot.position.set(-0.52, 2.52, 0);
+  const leftArm = makeBox(0.22, 1.55, 0.22, voidMat, false, false);
+  leftArm.position.y = -0.75;
+  leftArmPivot.add(leftArm);
+  root.add(leftArmPivot);
+
+  const rightArmPivot = new THREE.Group();
+  rightArmPivot.position.set(0.52, 2.52, 0);
+  const rightArm = makeBox(0.22, 1.55, 0.22, voidMat, false, false);
+  rightArm.position.y = -0.75;
+  rightArmPivot.add(rightArm);
+  root.add(rightArmPivot);
+
+  const leftLegPivot = new THREE.Group();
+  leftLegPivot.position.set(-0.2, 1.12, 0);
+  const leftLeg = makeBox(0.24, 1.12, 0.24, voidMat, false, false);
+  leftLeg.position.y = -0.56;
+  leftLegPivot.add(leftLeg);
+  root.add(leftLegPivot);
+
+  const rightLegPivot = new THREE.Group();
+  rightLegPivot.position.set(0.2, 1.12, 0);
+  const rightLeg = makeBox(0.24, 1.12, 0.24, voidMat, false, false);
+  rightLeg.position.y = -0.56;
+  rightLegPivot.add(rightLeg);
+  root.add(rightLegPivot);
+
+  return { root, head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot, faceY: 2.98 };
 }
 
 export function buildClownRig(textures) {
-  // Smiling creepy clown ("Pennywise-type") — blocky Roblox style
+  // 3) The Mimic Clown — chalk-white grinning mimic with red hair, ruffled collar, red balloon
   const root = new THREE.Group();
   const suitMat = new THREE.MeshStandardMaterial({ color: 0xc9c4c2, roughness: 0.72 });
   const skinMat = new THREE.MeshStandardMaterial({ color: 0xf2eef0, roughness: 0.55 });
@@ -95,10 +209,8 @@ export function buildClownRig(textures) {
     emissive: 0x50040a,
     emissiveIntensity: 0.45,
     roughness: 0.18,
-    metalness: 0.1,
   });
 
-  // Torso + red pom-poms
   const torso = makeBox(0.92, 1.05, 0.52, suitMat);
   torso.position.y = 1.38;
   root.add(torso);
@@ -109,7 +221,6 @@ export function buildClownRig(textures) {
     root.add(pom);
   }
 
-  // Ruffled blocky collar
   for (let i = 0; i < 8; i++) {
     const ang = (i / 8) * Math.PI * 2;
     const ruff = makeBox(0.26, 0.18, 0.26, ruffMat);
@@ -118,7 +229,6 @@ export function buildClownRig(textures) {
     root.add(ruff);
   }
 
-  // Oversized blocky chalk-white grinning head
   const head = new THREE.Mesh(
     new THREE.BoxGeometry(0.72, 0.76, 0.68),
     [skinMat, skinMat, skinMat, skinMat, faceMat, skinMat]
@@ -127,7 +237,6 @@ export function buildClownRig(textures) {
   head.castShadow = true;
   root.add(head);
 
-  // Puffy red hair tufts on sides & top
   const hairL = makeBox(0.28, 0.48, 0.58, redMat);
   hairL.position.set(-0.46, 2.42, -0.05);
   const hairR = makeBox(0.28, 0.48, 0.58, redMat);
@@ -136,12 +245,10 @@ export function buildClownRig(textures) {
   hairBack.position.set(0, 2.45, -0.34);
   root.add(hairL, hairR, hairBack);
 
-  // Glowing amber eye point light (subtle eerie glow close-up)
-  const eyeGlow = new THREE.PointLight(0xffaa33, 2.2, 4.5);
+  const eyeGlow = new THREE.PointLight(0xffaa33, 2.0, 4.2);
   eyeGlow.position.set(0, 2.38, 0.52);
   root.add(eyeGlow);
 
-  // Arms
   const leftArmPivot = new THREE.Group();
   leftArmPivot.position.set(-0.68, 1.82, 0);
   const leftArm = makeBox(0.36, 1.05, 0.36, suitMat);
@@ -161,7 +268,6 @@ export function buildClownRig(textures) {
   rightHand.position.y = -1.0;
   rightArmPivot.add(rightHand);
 
-  // Iconic floating red balloon on a thin string
   const stringMesh = makeBox(0.02, 1.4, 0.02, new THREE.MeshBasicMaterial({ color: 0xe8e8e8 }), false, false);
   stringMesh.position.set(0.1, -0.3, 0.22);
   rightArmPivot.add(stringMesh);
@@ -171,7 +277,6 @@ export function buildClownRig(textures) {
   rightArmPivot.add(balloon);
   root.add(rightArmPivot);
 
-  // Legs
   const leftLegPivot = new THREE.Group();
   leftLegPivot.position.set(-0.24, 0.9, 0);
   const leftLeg = makeBox(0.4, 0.9, 0.42, suitMat);
@@ -186,70 +291,57 @@ export function buildClownRig(textures) {
   rightLegPivot.add(rightLeg);
   root.add(rightLegPivot);
 
-  return { root, head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot, balloon };
+  return { root, head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot, balloon, faceY: 2.34 };
 }
 
 export function buildWendigoRig() {
-  // Tall, gaunt, dark-brown/ashy blocky stalker with glowing pale eyes & branching antlers
+  // 4) The Antlered Mimic — tall gaunt dark-brown stalker with branching antlers
   const root = new THREE.Group();
   const bodyMat = new THREE.MeshStandardMaterial({ color: 0x3b302a, roughness: 0.9 });
   const boneMat = new THREE.MeshStandardMaterial({ color: 0xc2b9a8, roughness: 0.72 });
   const antlerMat = new THREE.MeshStandardMaterial({ color: 0x261c17, roughness: 0.92 });
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0xbff4ff });
 
-  // Tall gaunt torso
   const torso = makeBox(0.76, 1.48, 0.44, bodyMat);
   torso.position.y = 2.02;
   root.add(torso);
 
-  // Exposed pale rib stripes
   for (let i = 0; i < 4; i++) {
     const rib = makeBox(0.68, 0.08, 0.48, boneMat);
     rib.position.y = 2.38 - i * 0.22;
     root.add(rib);
   }
 
-  // Hunched skull-like blocky head
   const head = makeBox(0.56, 0.68, 0.72, boneMat);
   head.position.set(0, 3.04, 0.14);
   root.add(head);
 
-  // Piercing glowing pale eyes
   const eyeL = makeBox(0.12, 0.12, 0.08, eyeMat, false, false);
   eyeL.position.set(-0.15, 3.12, 0.49);
-  const eyeR = makeBox(0.12, 0.12, 0.08, eyeMat, false, false);
-  eyeR.position.set(0.15, 3.12, 0.49);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.15;
   root.add(eyeL, eyeR);
 
   const eyeGlow = new THREE.PointLight(0x88e5ff, 2.0, 4.8);
   eyeGlow.position.set(0, 3.1, 0.65);
   root.add(eyeGlow);
 
-  // Oversized branching blocky antlers
   for (const side of [-1, 1]) {
     const main = makeBox(0.1, 1.15, 0.1, antlerMat);
     main.position.set(side * 0.36, 3.72, 0.02);
     main.rotation.z = side * -0.42;
     root.add(main);
-
     const branch1 = makeBox(0.08, 0.65, 0.08, antlerMat);
     branch1.position.set(side * 0.66, 3.92, 0.08);
     branch1.rotation.z = side * -0.82;
     branch1.rotation.x = 0.28;
     root.add(branch1);
-
     const branch2 = makeBox(0.08, 0.55, 0.08, antlerMat);
     branch2.position.set(side * 0.48, 4.24, -0.08);
     branch2.rotation.z = side * 0.18;
     root.add(branch2);
-
-    const branch3 = makeBox(0.07, 0.42, 0.07, antlerMat);
-    branch3.position.set(side * 0.85, 4.2, 0.14);
-    branch3.rotation.z = side * -0.15;
-    root.add(branch3);
   }
 
-  // Long gaunt articulated arms + claws
   const leftArmPivot = new THREE.Group();
   leftArmPivot.position.set(-0.56, 2.66, 0);
   const leftArm = makeBox(0.24, 1.68, 0.24, bodyMat);
@@ -270,7 +362,6 @@ export function buildWendigoRig() {
   rightArmPivot.add(rightClaw);
   root.add(rightArmPivot);
 
-  // Tall thin legs
   const leftLegPivot = new THREE.Group();
   leftLegPivot.position.set(-0.22, 1.32, 0);
   const leftLeg = makeBox(0.26, 1.32, 0.28, bodyMat);
@@ -285,11 +376,70 @@ export function buildWendigoRig() {
   rightLegPivot.add(rightLeg);
   root.add(rightLegPivot);
 
-  return { root, head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot };
+  return { root, head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot, faceY: 3.04 };
+}
+
+export function buildNeighborRig() {
+  // 5) The Neighbor / Doorstep Mimic — deceptively normal figure in a raincoat/hood
+  const root = new THREE.Group();
+  const coatMat = new THREE.MeshStandardMaterial({ color: 0xb59c40, roughness: 0.55 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xd9cbb8, roughness: 0.65 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1b1d22, roughness: 0.8 });
+
+  const torso = makeBox(0.92, 1.12, 0.52, coatMat);
+  torso.position.y = 1.36;
+  root.add(torso);
+
+  // Subtle hood silhouette
+  const hood = makeBox(0.7, 0.68, 0.66, coatMat);
+  hood.position.set(0, 2.22, -0.05);
+  root.add(hood);
+
+  // Recessed shadowed face inside hood — "almost" normal, slightly wrong
+  const head = makeBox(0.5, 0.52, 0.48, skinMat);
+  head.position.set(0, 2.18, 0.08);
+  root.add(head);
+
+  const eyeL = makeBox(0.08, 0.05, 0.04, darkMat, false, false);
+  eyeL.position.set(-0.12, 2.24, 0.33);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.12;
+  const mouth = makeBox(0.22, 0.04, 0.04, darkMat, false, false);
+  mouth.position.set(0, 2.04, 0.33);
+  root.add(eyeL, eyeR, mouth);
+
+  const leftArmPivot = new THREE.Group();
+  leftArmPivot.position.set(-0.66, 1.82, 0);
+  const leftArm = makeBox(0.36, 0.96, 0.36, coatMat);
+  leftArm.position.y = -0.44;
+  leftArmPivot.add(leftArm);
+  root.add(leftArmPivot);
+
+  const rightArmPivot = new THREE.Group();
+  rightArmPivot.position.set(0.66, 1.82, 0);
+  const rightArm = makeBox(0.36, 0.96, 0.36, coatMat);
+  rightArm.position.y = -0.44;
+  rightArmPivot.add(rightArm);
+  root.add(rightArmPivot);
+
+  const leftLegPivot = new THREE.Group();
+  leftLegPivot.position.set(-0.24, 0.82, 0);
+  const leftLeg = makeBox(0.38, 0.82, 0.4, darkMat);
+  leftLeg.position.y = -0.41;
+  leftLegPivot.add(leftLeg);
+  root.add(leftLegPivot);
+
+  const rightLegPivot = new THREE.Group();
+  rightLegPivot.position.set(0.24, 0.82, 0);
+  const rightLeg = makeBox(0.38, 0.82, 0.4, darkMat);
+  rightLeg.position.y = -0.41;
+  rightLegPivot.add(rightLeg);
+  root.add(rightLegPivot);
+
+  return { root, head, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot, faceY: 2.18 };
 }
 
 export function buildHouseAndYard(scene, textures) {
-  // Ground grass stud plate
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(76, 76),
     new THREE.MeshStandardMaterial({ map: textures.grass, roughness: 0.92 })
@@ -299,7 +449,6 @@ export function buildHouseAndYard(scene, textures) {
   ground.receiveShadow = true;
   scene.add(ground);
 
-  // Room floors
   for (let i = 0; i < ROOMS.length; i++) {
     const r = ROOMS[i];
     const w = r.maxX - r.minX;
@@ -319,19 +468,16 @@ export function buildHouseAndYard(scene, textures) {
     scene.add(floor);
   }
 
-  // Ceiling + roof slab
   const ceilMat = new THREE.MeshStandardMaterial({ map: textures.ceiling, roughness: 0.95 });
   const ceil = makeBox(HOUSE_MAX_X - HOUSE_MIN_X + 0.8, 0.26, HOUSE_MAX_Z - HOUSE_MIN_Z + 0.8, ceilMat, true, true);
   ceil.position.set(0, WALL_HEIGHT + 0.13, 0);
   scene.add(ceil);
 
-  // Pitched dark Roblox roof block cap
   const roofMat = new THREE.MeshStandardMaterial({ color: 0x1d1e24, roughness: 0.88 });
   const roofMid = makeBox(HOUSE_MAX_X - HOUSE_MIN_X + 1.4, 1.3, HOUSE_MAX_Z - HOUSE_MIN_Z - 1.2, roofMat, false, false);
   roofMid.position.set(0, WALL_HEIGHT + 0.9, 0);
   scene.add(roofMid);
 
-  // Front Porch deck + awning pillars
   const porchMat = new THREE.MeshStandardMaterial({ map: textures.floorWood, color: 0x4b3526, roughness: 0.85 });
   const porch = makeBox(9.0, 0.22, 3.2, porchMat, false, true);
   porch.position.set(0, -0.05, 7.6);
@@ -347,14 +493,13 @@ export function buildHouseAndYard(scene, textures) {
   awning.position.set(0, 3.15, 7.65);
   scene.add(awning);
 
-  // Wall segments from single-source-of-truth houseLayout
   const wallExtMat = new THREE.MeshStandardMaterial({ map: textures.wallExterior, roughness: 0.86 });
   const wallIntMat = new THREE.MeshStandardMaterial({ map: textures.wallInterior, roughness: 0.85 });
   const trimMat = new THREE.MeshStandardMaterial({ color: 0x262120, roughness: 0.8 });
 
   for (let i = 0; i < WALL_SEGMENTS.length; i++) {
     const w = WALL_SEGMENTS[i];
-    if (w.kind === 'doorBlock') continue; // Rendered as interactive entry door mesh
+    if (w.kind === 'doorBlock') continue;
     const sx = w.maxX - w.minX;
     const sz = w.maxZ - w.minZ;
     const mat = w.kind === 'ext' ? wallExtMat : w.kind === 'sill' ? trimMat : wallIntMat;
@@ -362,7 +507,6 @@ export function buildHouseAndYard(scene, textures) {
     mesh.position.set((w.minX + w.maxX) * 0.5, w.h * 0.5, (w.minZ + w.maxZ) * 0.5);
     scene.add(mesh);
 
-    // Header lintel above doors/windows so walls look solid
     if (w.kind === 'sill') {
       const top = makeBox(sx, 0.7, sz, wallExtMat, true, true);
       top.position.set((w.minX + w.maxX) * 0.5, WALL_HEIGHT - 0.35, (w.minZ + w.maxZ) * 0.5);
@@ -370,14 +514,12 @@ export function buildHouseAndYard(scene, textures) {
     }
   }
 
-  // Door lintels above front & back doors
   for (const dz of [6.0, -6.0]) {
     const lintel = makeBox(1.85, 0.95, 0.3, wallExtMat, true, true);
     lintel.position.set(0, WALL_HEIGHT - 0.475, dz);
     scene.add(lintel);
   }
 
-  // Solid blocky furniture
   for (let i = 0; i < FURNITURE.length; i++) {
     const f = FURNITURE[i];
     const mat = new THREE.MeshStandardMaterial({ color: f.color, roughness: 0.74 });
@@ -385,7 +527,6 @@ export function buildHouseAndYard(scene, textures) {
     mesh.position.set(f.x, f.h * 0.5, f.z);
     scene.add(mesh);
 
-    // Add cute Roblox accent detail to bed & clock
     if (f.id === 'bed') {
       const pillow = makeBox(1.8, 0.22, 0.55, new THREE.MeshStandardMaterial({ color: 0xe6e4de }));
       pillow.position.set(f.x, f.h + 0.11, f.z + 0.62);
@@ -397,7 +538,6 @@ export function buildHouseAndYard(scene, textures) {
     }
   }
 
-  // Yard perimeter dark picket fence
   const fenceMat = new THREE.MeshStandardMaterial({ color: 0x231e1b, roughness: 0.9 });
   for (let x = -22; x <= 22; x += 2.2) {
     for (const fz of [-20, 21]) {
@@ -414,7 +554,6 @@ export function buildHouseAndYard(scene, textures) {
     }
   }
 
-  // Gnarled blocky Roblox trees
   const barkMat = new THREE.MeshStandardMaterial({ map: textures.bark, roughness: 0.95 });
   const leafMat = new THREE.MeshStandardMaterial({ color: 0x16241b, roughness: 0.92 });
   for (let i = 0; i < TREE_POSITIONS.length; i++) {
@@ -438,26 +577,14 @@ export function buildEntryPointMeshes(scene, entryPoints, textures) {
   const boardMat = new THREE.MeshStandardMaterial({ map: textures.woodBoard, roughness: 0.85 });
   const metalMat = new THREE.MeshStandardMaterial({ color: 0x5c6470, metalness: 0.65, roughness: 0.35 });
   const shutterMat = new THREE.MeshStandardMaterial({ color: 0x2a2d34, roughness: 0.8 });
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x8cb8d8,
-    transparent: true,
-    opacity: 0.32,
-    roughness: 0.15,
-  });
-  const crackMat = new THREE.MeshBasicMaterial({
-    map: textures.crackedGlass,
-    transparent: true,
-    opacity: 0.9,
-    side: THREE.DoubleSide,
-  });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x8cb8d8, transparent: true, opacity: 0.32, roughness: 0.15 });
+  const crackMat = new THREE.MeshBasicMaterial({ map: textures.crackedGlass, transparent: true, opacity: 0.9, side: THREE.DoubleSide });
 
   const handles = [];
-
   for (let i = 0; i < entryPoints.length; i++) {
     const e = entryPoints[i];
     const group = new THREE.Group();
     group.position.set(e.x, 0, e.z);
-    // Align local +Z with outward normal
     group.rotation.y = Math.atan2(e.nx, e.nz);
 
     const boards = [];
@@ -472,16 +599,12 @@ export function buildEntryPointMeshes(scene, entryPoints, textures) {
       const door = makeBox(1.78, 2.42, 0.14, doorMat);
       door.position.y = 1.21;
       group.add(door);
-
-      // Small glass peephole window strip at eye level
       const peep = makeBox(0.32, 0.24, 0.18, glassMat, false, false);
       peep.position.set(0, 1.66, 0);
       group.add(peep);
-
       lockMesh = makeBox(0.32, 0.14, 0.2, metalMat);
       lockMesh.position.set(0.55, 1.18, -0.1);
       group.add(lockMesh);
-
       for (let b = 0; b < 2; b++) {
         const board = makeBox(1.92, 0.22, 0.1, boardMat);
         board.position.set(0, 0.92 + b * 0.52, -0.14);
@@ -490,7 +613,6 @@ export function buildEntryPointMeshes(scene, entryPoints, textures) {
         group.add(board);
         boards.push(board);
       }
-
       statusLed = makeBox(0.14, 0.14, 0.14, new THREE.MeshBasicMaterial({ color: 0xff3b30 }), false, false);
       statusLed.position.set(-0.75, 1.9, -0.14);
       group.add(statusLed);
@@ -498,19 +620,16 @@ export function buildEntryPointMeshes(scene, entryPoints, textures) {
       const glass = makeBox(1.76, 1.66, 0.06, glassMat, false, false);
       glass.position.y = 1.84;
       group.add(glass);
-
       crackMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.6), crackMat);
       crackMesh.position.set(0, 1.84, -0.05);
       crackMesh.rotation.y = Math.PI;
       crackMesh.visible = false;
       group.add(crackMesh);
-
       shutterL = makeBox(0.9, 1.72, 0.1, shutterMat);
       shutterL.position.set(-1.32, 1.84, -0.11);
       shutterR = makeBox(0.9, 1.72, 0.1, shutterMat);
       shutterR.position.set(1.32, 1.84, -0.11);
       group.add(shutterL, shutterR);
-
       for (let b = 0; b < 2; b++) {
         const board = makeBox(1.94, 0.22, 0.09, boardMat);
         board.position.set(0, 1.56 + b * 0.54, -0.16);
@@ -519,7 +638,6 @@ export function buildEntryPointMeshes(scene, entryPoints, textures) {
         group.add(board);
         boards.push(board);
       }
-
       statusLed = makeBox(0.14, 0.14, 0.14, new THREE.MeshBasicMaterial({ color: 0xff3b30 }), false, false);
       statusLed.position.set(-0.85, 2.55, -0.14);
       group.add(statusLed);
@@ -529,11 +647,9 @@ export function buildEntryPointMeshes(scene, entryPoints, textures) {
       const lid = makeBox(1.62, 0.12, 1.32, doorMat);
       lid.position.y = 0.16;
       group.add(frame, lid);
-
       lockMesh = makeBox(0.32, 0.16, 0.28, metalMat);
       lockMesh.position.set(0, 0.24, 0.52);
       group.add(lockMesh);
-
       for (let b = 0; b < 2; b++) {
         const board = makeBox(1.88, 0.12, 0.22, boardMat);
         board.position.set(0, 0.28 + b * 0.02, -0.25 + b * 0.5);
@@ -542,7 +658,6 @@ export function buildEntryPointMeshes(scene, entryPoints, textures) {
         group.add(board);
         boards.push(board);
       }
-
       statusLed = makeBox(0.16, 0.16, 0.16, new THREE.MeshBasicMaterial({ color: 0xff3b30 }), false, false);
       statusLed.position.set(-0.78, 0.34, 0.55);
       group.add(statusLed);
@@ -550,11 +665,9 @@ export function buildEntryPointMeshes(scene, entryPoints, textures) {
       const box = makeBox(0.86, 1.08, 0.24, metalMat);
       box.position.y = 1.48;
       group.add(box);
-
       breakerLever = makeBox(0.16, 0.42, 0.14, new THREE.MeshStandardMaterial({ color: 0xe63946 }));
       breakerLever.position.set(0, 1.48, 0.18);
       group.add(breakerLever);
-
       statusLed = makeBox(0.16, 0.16, 0.08, new THREE.MeshBasicMaterial({ color: 0x34c759 }), false, false);
       statusLed.position.set(0, 1.88, 0.14);
       group.add(statusLed);
@@ -575,6 +688,5 @@ export function buildEntryPointMeshes(scene, entryPoints, textures) {
       breakerLever,
     });
   }
-
   return handles;
 }

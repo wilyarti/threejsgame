@@ -1,23 +1,26 @@
-// Main entry point: fixed-timestep loop connecting flat state, input, simulation,
-// procedural Web Audio, Three.js renderer, and lightweight DOM HUD.
+// Main entry point for "DON'T LET THEM IN" (Don't Open the Door).
+// Fixed-timestep loop connecting flat state, input, simulation, Web Audio, Three.js, and HUD.
 
 import {
   FIXED_DT,
   MAX_FRAME_DT,
   PHASE_TITLE,
   PHASE_PLAYING,
+  PHASE_NIGHT_CLEAR,
   PHASE_WIN,
   PHASE_LOSE,
   ENTRY_BREAKER,
+  ENTRY_HATCH,
 } from './constants.js';
 import {
   createGameState,
   createInputState,
-  resetGameState,
+  resetForNight,
   getClockLabel,
   isEntrySecured,
+  getActiveMimicCount,
 } from './state.js';
-import { stepSimulation, getInteractPrompt } from './simulation.js';
+import { stepSimulation, getInteractPrompt, startNextNight } from './simulation.js';
 import { createRendererContext, renderScene } from './renderer.js';
 import { createAudioEngine, unlockAudio, updateAudio } from './audio.js';
 import { bindInputListeners, clearInputFrameDeltas } from './input.js';
@@ -25,14 +28,21 @@ import { createNetAdapter } from './netAdapter.js';
 
 const canvas = document.getElementById('game-canvas');
 const titleOverlay = document.getElementById('title-overlay');
+const nightOverlay = document.getElementById('night-overlay');
+const nightClearTitle = document.getElementById('night-clear-title');
+const nightClearStats = document.getElementById('night-clear-stats');
+const btnNextNight = document.getElementById('btn-next-night');
 const endOverlay = document.getElementById('end-overlay');
 const endTitle = document.getElementById('end-title');
 const endSubtitle = document.getElementById('end-subtitle');
+const btnEndless = document.getElementById('btn-endless');
 const hud = document.getElementById('hud');
+const nightBadgeEl = document.getElementById('hud-night');
 const clockEl = document.getElementById('hud-clock');
 const roomEl = document.getElementById('hud-room');
 const integrityEl = document.getElementById('hud-integrity');
 const securedEl = document.getElementById('hud-secured');
+const mimicsEl = document.getElementById('hud-mimics');
 const batteryBar = document.getElementById('bar-battery');
 const staminaBar = document.getElementById('bar-stamina');
 const sanityBar = document.getElementById('bar-sanity');
@@ -40,6 +50,7 @@ const threatBar = document.getElementById('bar-threat');
 const powerBadge = document.getElementById('hud-power');
 const statusToast = document.getElementById('status-toast');
 const interactPrompt = document.getElementById('interact-prompt');
+const pleaText = document.getElementById('interact-plea');
 const interactText = document.getElementById('interact-text');
 const interactFill = document.getElementById('interact-fill');
 const scareFlash = document.getElementById('scare-flash');
@@ -50,27 +61,44 @@ const btnPhoto = document.getElementById('btn-photo');
 const btnCam = document.getElementById('btn-cam');
 const pointerHint = document.getElementById('pointer-hint');
 
-const state = createGameState();
+const state = createGameState(Date.now() >>> 0, 1);
 const input = createInputState();
 const audio = createAudioEngine();
 const net = createNetAdapter({ mode: 'local' });
 const rendererCtx = createRendererContext(canvas, state);
 
-function startGame() {
-  unlockAudio(audio);
-  resetGameState(state);
-  state.phase = PHASE_PLAYING;
-  titleOverlay.classList.add('hidden');
-  endOverlay.classList.add('hidden');
-  hud.classList.remove('hidden');
+function lockPointerSafe() {
   try {
     if (canvas.requestPointerLock) {
       const p = canvas.requestPointerLock();
       if (p && typeof p.catch === 'function') p.catch(() => {});
     }
   } catch {
-    // Fallback drag-to-look works automatically
+    // Graceful drag-to-look fallback
   }
+}
+
+function startGame(nightNumber = 1) {
+  unlockAudio(audio);
+  resetForNight(state, nightNumber);
+  state.phase = PHASE_PLAYING;
+  state.statusMessage = `NIGHT ${nightNumber} — 3:14 AM. Don't open the door.`;
+  state.statusMessageTimer = 3.5;
+  titleOverlay.classList.add('hidden');
+  nightOverlay.classList.add('hidden');
+  endOverlay.classList.add('hidden');
+  hud.classList.remove('hidden');
+  lockPointerSafe();
+}
+
+function advanceNight() {
+  if (state.phase !== PHASE_NIGHT_CLEAR && state.phase !== PHASE_WIN) return;
+  unlockAudio(audio);
+  startNextNight(state);
+  nightOverlay.classList.add('hidden');
+  endOverlay.classList.add('hidden');
+  hud.classList.remove('hidden');
+  lockPointerSafe();
 }
 
 function toggleMute() {
@@ -87,8 +115,10 @@ function toggleCamera() {
   input.cameraJustToggled = true;
 }
 
-btnStart.addEventListener('click', startGame);
-btnRestart.addEventListener('click', startGame);
+btnStart.addEventListener('click', () => startGame(1));
+btnNextNight.addEventListener('click', advanceNight);
+btnEndless.addEventListener('click', advanceNight);
+btnRestart.addEventListener('click', () => startGame(1));
 btnMute.addEventListener('click', toggleMute);
 btnPhoto.addEventListener('click', togglePhotosensitive);
 btnCam.addEventListener('click', toggleCamera);
@@ -97,7 +127,10 @@ bindInputListeners(canvas, input, {
   onUserGesture: () => unlockAudio(audio),
   onToggleMute: toggleMute,
   onRestart: () => {
-    if (state.phase === PHASE_WIN || state.phase === PHASE_LOSE) startGame();
+    if (state.phase === PHASE_WIN || state.phase === PHASE_LOSE) startGame(1);
+  },
+  onNextNight: () => {
+    if (state.phase === PHASE_NIGHT_CLEAR) advanceNight();
   },
 });
 
@@ -105,14 +138,19 @@ function updateHUD() {
   if (state.phase === PHASE_TITLE) {
     hud.classList.add('hidden');
     titleOverlay.classList.remove('hidden');
+    nightOverlay.classList.add('hidden');
     endOverlay.classList.add('hidden');
     return;
   }
 
   const player = state.players[state.localPlayerId];
+  nightBadgeEl.textContent = state.nightNumber > state.maxStoryNights
+    ? `ENDLESS NIGHT ${state.nightNumber}`
+    : `NIGHT ${state.nightNumber} / ${state.maxStoryNights}`;
   clockEl.textContent = getClockLabel(state.nightProgress);
   roomEl.textContent = player.roomName;
   integrityEl.textContent = `${Math.round(state.houseIntegrity)}%`;
+  mimicsEl.textContent = `${getActiveMimicCount(state)}/5`;
 
   let securedCount = 0;
   for (let i = 0; i < 7; i++) {
@@ -138,39 +176,63 @@ function updateHUD() {
   const lookId = player.lookingAtEntryId;
   if (state.phase === PHASE_PLAYING && lookId >= 0) {
     const e = state.entryPoints[lookId];
-    const peepSuffix = e.kind !== ENTRY_BREAKER && e.kind !== 2 ? ' • [Q] Peek' : '';
-    interactText.textContent = getInteractPrompt(e) + peepSuffix;
+    if (e.mimicPleaActive && e.mimicPleaText) {
+      pleaText.textContent = e.mimicRevealTimer > 0 && e.mimicTellText
+        ? `"${e.mimicPleaText}" — [TELL: ${e.mimicTellText}]`
+        : `"${e.mimicPleaText}"`;
+      pleaText.classList.remove('hidden');
+    } else {
+      pleaText.classList.add('hidden');
+    }
+    const extra = e.kind === ENTRY_BREAKER
+      ? ''
+      : e.kind === ENTRY_HATCH
+        ? ' • [O] Open'
+        : ' • [Q] Peek • [O] Open';
+    interactText.textContent = getInteractPrompt(e) + extra;
     interactFill.style.width = `${Math.round(player.interactHoldProgress * 100)}%`;
     interactPrompt.classList.remove('hidden');
   } else {
     interactPrompt.classList.add('hidden');
+    pleaText.classList.add('hidden');
   }
 
   pointerHint.classList.toggle('hidden', input.pointerLocked || state.phase !== PHASE_PLAYING);
 
-  // Jump scare flash vignette
   if (state.scareState.flashAlpha > 0.02) {
     scareFlash.style.opacity = state.scareState.flashAlpha.toFixed(2);
   } else {
     scareFlash.style.opacity = '0';
   }
 
-  if (state.phase === PHASE_WIN) {
-    endTitle.textContent = '6:00 AM — YOU SURVIVED';
+  if (state.phase === PHASE_NIGHT_CLEAR) {
+    nightClearTitle.textContent = `NIGHT ${state.nightNumber} SURVIVED — 6:00 AM`;
+    const nextNum = state.nightNumber + 1;
+    const nextActive = state.monsters.filter((m) => nextNum >= m.introNight).length;
+    nightClearStats.textContent =
+      `Mimic tricks resisted: ${state.tricksResisted} • House integrity: ${Math.round(state.houseIntegrity)}% • Next: Night ${nextNum} (${nextActive}/5 mimics active)`;
+    nightOverlay.classList.remove('hidden');
+    endOverlay.classList.add('hidden');
+    if (document.pointerLockElement) document.exitPointerLock();
+  } else if (state.phase === PHASE_WIN) {
+    endTitle.textContent = 'ALL 5 NIGHTS SURVIVED';
     endTitle.className = 'end-win';
-    endSubtitle.textContent = `House Integrity: ${Math.round(state.houseIntegrity)}% • Scares Endured: ${state.scareTelemetry.totalScaresTriggered}`;
+    endSubtitle.textContent = `6:00 AM. You kept them out. Tricks resisted: ${state.tricksResisted} • Scares endured: ${state.scareTelemetry.totalScaresTriggered}`;
+    btnEndless.classList.remove('hidden');
     endOverlay.classList.remove('hidden');
+    nightOverlay.classList.add('hidden');
     if (document.pointerLockElement) document.exitPointerLock();
   } else if (state.phase === PHASE_LOSE) {
-    endTitle.textContent = 'BREACHED';
+    endTitle.textContent = "YOU LET THEM IN";
     endTitle.className = 'end-lose';
-    endSubtitle.textContent = `${state.loseReason} Survived until ${getClockLabel(state.nightProgress)}.`;
+    endSubtitle.textContent = `${state.loseReason} Night ${state.nightNumber} ended at ${getClockLabel(state.nightProgress)}.`;
+    btnEndless.classList.add('hidden');
     endOverlay.classList.remove('hidden');
+    nightOverlay.classList.add('hidden');
     if (document.pointerLockElement) document.exitPointerLock();
   }
 }
 
-// Fixed-timestep game loop (accumulator pattern)
 let lastTime = performance.now();
 let accumulator = 0;
 

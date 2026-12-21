@@ -1,82 +1,116 @@
-// Pure Node headless smoke & invariant test for Lockdown Night simulation.
-// Zero DOM, zero Three.js, zero Web Audio required.
+// Pure Node headless smoke & invariant test for "DON'T LET THEM IN" simulation.
+// Verifies 3:14 AM clock, 5-entity mimic roster, mimic open-door breach logic,
+// jump scares, multi-night progression (Nights 1–5), and collision invariants.
 
 import assert from 'node:assert/strict';
 import {
   FIXED_DT,
   PHASE_PLAYING,
+  PHASE_NIGHT_CLEAR,
   PHASE_WIN,
   PHASE_LOSE,
   SCARE_CLOWN_BEHIND,
-  SCARE_WENDIGO_SLAM,
+  SCARE_ANTLERED_SLAM,
+  SCARE_OPENED_DOOR,
+  MONSTER_COUNT,
+  MONSTER_NEIGHBOR,
   NIGHT_DURATION_SECONDS,
 } from '../src/constants.js';
-import { createGameState, createInputState, getClockLabel, isEntrySecured } from '../src/state.js';
-import { stepSimulation } from '../src/simulation.js';
+import {
+  createGameState,
+  createInputState,
+  getClockLabel,
+  getActiveMimicCount,
+  isEntrySecured,
+} from '../src/state.js';
+import { stepSimulation, startNextNight, attemptOpenEntry } from '../src/simulation.js';
 import { triggerScare } from '../src/scares.js';
 
 function runTest() {
-  const state = createGameState(42);
+  const state = createGameState(42, 1);
   const input = createInputState();
   state.phase = PHASE_PLAYING;
 
-  assert.equal(state.players.length, 1);
-  assert.equal(state.entryPoints.length, 8);
-  assert.equal(state.monsters.length, 2);
-  assert.equal(getClockLabel(0), '12:00 AM');
-  assert.equal(getClockLabel(0.5), '3:00 AM');
+  // 1) Start time & roster invariants
+  assert.equal(state.nightNumber, 1);
+  assert.equal(getClockLabel(0), '3:14 AM');
   assert.equal(getClockLabel(1), '6:00 AM');
+  assert.equal(state.monsters.length, MONSTER_COUNT);
+  assert.equal(MONSTER_COUNT, 5, 'Must have 5 distinct mimic entity archetypes');
+  assert.equal(getActiveMimicCount(state), 2, 'Night 1 starts with Eyeless + Neighbor Mimic active');
 
-  // 1) Simulate player walking forward and turning
+  // 2) Movement & collision bounds
   const startZ = state.players[0].z;
   input.forward = true;
-  for (let i = 0; i < 60; i++) {
-    stepSimulation(state, input, FIXED_DT);
-  }
+  for (let i = 0; i < 60; i++) stepSimulation(state, input, FIXED_DT);
   input.forward = false;
-  assert.ok(state.players[0].z < startZ - 1.5, 'Player should move north when holding forward');
-  assert.ok(state.audioQueue.count > 0, 'Footsteps/ambient audio events should enqueue');
+  assert.ok(state.players[0].z < startZ - 1.5, 'Player moves north when holding forward');
+  assert.ok(state.audioQueue.count > 0, 'Audio events enqueue');
   state.audioQueue.count = 0;
 
-  // 2) Verify collision bounds keep player inside house
   input.left = true;
-  for (let i = 0; i < 240; i++) {
-    stepSimulation(state, input, FIXED_DT);
-  }
+  for (let i = 0; i < 240; i++) stepSimulation(state, input, FIXED_DT);
   input.left = false;
-  assert.ok(state.players[0].x > -7.5 && state.players[0].x < 7.5, 'Player must stay inside X wall bounds');
-  assert.ok(state.players[0].z > -6.0 && state.players[0].z < 6.0, 'Player must stay inside Z wall bounds');
+  assert.ok(state.players[0].x > -7.5 && state.players[0].x < 7.5);
+  assert.ok(state.players[0].z > -6.0 && state.players[0].z < 6.0);
 
-  // 3) Verify scare system triggers and decays cleanly
+  // 3) Input-driven jump scares
   triggerScare(state, SCARE_CLOWN_BEHIND);
   assert.equal(state.scareState.activeType, SCARE_CLOWN_BEHIND);
-  assert.ok(state.cameraShake > 0.4, 'Scare should add camera shake');
-  assert.ok(state.scareTelemetry.totalScaresTriggered >= 1, 'Scare counter increments');
+  assert.ok(state.cameraShake > 0.4);
+  triggerScare(state, SCARE_ANTLERED_SLAM, { entryId: 2 });
+  assert.equal(state.entryPoints[2].cracked, true);
 
-  triggerScare(state, SCARE_WENDIGO_SLAM, { entryId: 2 });
-  assert.equal(state.entryPoints[2].cracked, true, 'Wendigo slam should crack window');
-
-  // 4) Verify securing entry point helper
+  // 4) Entry securing helper
   const door = state.entryPoints[0];
   assert.equal(isEntrySecured(door), false);
   door.locked = true;
   door.boards = 1;
   assert.equal(isEntrySecured(door), true);
 
-  // 5) Fast-forward to dawn win state (keeping doors reinforced to test win branch)
-  for (let i = 0; i < NIGHT_DURATION_SECONDS * 60 + 10; i++) {
-    for (let j = 0; j < 7; j++) {
-      state.entryPoints[j].integrity = 100;
-      state.entryPoints[j].locked = true;
-      state.entryPoints[j].boards = 2;
-    }
-    state.audioQueue.count = 0;
-    stepSimulation(state, input, FIXED_DT);
-    if (state.phase === PHASE_WIN || state.phase === PHASE_LOSE) break;
-  }
-  assert.equal(state.phase, PHASE_WIN, 'Surviving until 6:00 AM should trigger win state');
+  // 5) Opening door while mimic is knocking triggers instant breach jump scare
+  const mimicTest = createGameState(99, 1);
+  mimicTest.phase = PHASE_PLAYING;
+  const frontDoor = mimicTest.entryPoints[0];
+  frontDoor.peepMonsterVisible = MONSTER_NEIGHBOR;
+  frontDoor.mimicPleaActive = true;
+  frontDoor.mimicPleaText = "It's me, I forgot my keys!";
+  const res = attemptOpenEntry(mimicTest, 0);
+  assert.equal(res.breached, true, 'Opening door to mimic must breach immediately');
+  assert.equal(mimicTest.phase, PHASE_LOSE);
+  assert.equal(mimicTest.scareState.activeType, SCARE_OPENED_DOOR);
+  assert.equal(mimicTest.doorsOpenedUnsafe, 1);
 
-  console.log('PASS: All simulation invariants verified.');
+  // 6) Multi-night progression (Night 1 -> 2 -> 3 -> 4 -> 5 -> Win)
+  const prog = createGameState(7, 1);
+  prog.phase = PHASE_PLAYING;
+  for (let night = 1; night <= 5; night++) {
+    assert.equal(prog.nightNumber, night);
+    if (night === 1) assert.equal(getActiveMimicCount(prog), 2);
+    if (night === 2) assert.equal(getActiveMimicCount(prog), 3);
+    if (night === 3) assert.equal(getActiveMimicCount(prog), 4);
+    if (night >= 4) assert.equal(getActiveMimicCount(prog), 5);
+
+    for (let i = 0; i < NIGHT_DURATION_SECONDS * 60 + 10; i++) {
+      for (let j = 0; j < 7; j++) {
+        prog.entryPoints[j].integrity = 100;
+        prog.entryPoints[j].locked = true;
+        prog.entryPoints[j].boards = 2;
+      }
+      prog.audioQueue.count = 0;
+      stepSimulation(prog, input, FIXED_DT);
+      if (prog.phase === PHASE_NIGHT_CLEAR || prog.phase === PHASE_WIN || prog.phase === PHASE_LOSE) break;
+    }
+
+    if (night < 5) {
+      assert.equal(prog.phase, PHASE_NIGHT_CLEAR, `Night ${night} should advance to PHASE_NIGHT_CLEAR`);
+      startNextNight(prog);
+    } else {
+      assert.equal(prog.phase, PHASE_WIN, 'Surviving Night 5 should reach PHASE_WIN');
+    }
+  }
+
+  console.log('PASS: All DON\'T LET THEM IN simulation invariants verified.');
 }
 
 runTest();

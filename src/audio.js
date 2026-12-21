@@ -1,7 +1,7 @@
-// 100% procedural Web Audio API sound engine.
-// Features persistent drifting/skipping/stopping ticking clock, wind ambience,
-// breaker hum, stereo-panned knocks/scrapes/creaks, lock/barricade SFX,
-// footsteps, clown laugh, glass crack, and layered jump-scare stingers.
+// 100% procedural Web Audio API sound engine for "DON'T LET THEM IN".
+// Features persistent drifting/skipping/stopping clock tick, muffled storm rain bed,
+// rolling procedural thunder, doorbell chime, breaker hum, stereo knocks/scrapes/creaks,
+// door creak open, footsteps, clown laugh, glass crack, and layered jump-scare stingers.
 
 import {
   PHASE_PLAYING,
@@ -21,6 +21,9 @@ import {
   AUDIO_BREACH,
   AUDIO_WIN_DAWN,
   AUDIO_PEEP,
+  AUDIO_DOORBELL,
+  AUDIO_THUNDER,
+  AUDIO_DOOR_CREAK_OPEN,
 } from './constants.js';
 
 export function createAudioEngine() {
@@ -28,6 +31,7 @@ export function createAudioEngine() {
     ctx: null,
     masterGain: null,
     windGain: null,
+    rainGain: null,
     humGain: null,
     noiseBuffer: null,
     unlocked: false,
@@ -59,24 +63,38 @@ export function unlockAudio(engine) {
   masterGain.gain.value = 0.72;
   masterGain.connect(ctx.destination);
 
-  const noiseBuffer = makeNoiseBuffer(ctx, 2.0);
+  const noiseBuffer = makeNoiseBuffer(ctx, 2.5);
 
-  // Continuous eerie low wind bed
+  // Continuous eerie low storm wind bed
   const windSrc = ctx.createBufferSource();
   windSrc.buffer = noiseBuffer;
   windSrc.loop = true;
   const windFilter = ctx.createBiquadFilter();
   windFilter.type = 'bandpass';
-  windFilter.frequency.value = 260;
-  windFilter.Q.value = 2.4;
+  windFilter.frequency.value = 240;
+  windFilter.Q.value = 2.2;
   const windGain = ctx.createGain();
-  windGain.gain.value = 0.04;
+  windGain.gain.value = 0.035;
   windSrc.connect(windFilter);
   windFilter.connect(windGain);
   windGain.connect(masterGain);
   windSrc.start();
 
-  // Continuous subtle breaker electrical hum (60Hz + 120Hz)
+  // Muffled heavy rain heard from inside the liminal house
+  const rainSrc = ctx.createBufferSource();
+  rainSrc.buffer = noiseBuffer;
+  rainSrc.loop = true;
+  const rainFilter = ctx.createBiquadFilter();
+  rainFilter.type = 'lowpass';
+  rainFilter.frequency.value = 680;
+  const rainGain = ctx.createGain();
+  rainGain.gain.value = 0.04;
+  rainSrc.connect(rainFilter);
+  rainFilter.connect(rainGain);
+  rainGain.connect(masterGain);
+  rainSrc.start();
+
+  // Subtle breaker electrical hum (60Hz)
   const humOsc = ctx.createOscillator();
   humOsc.type = 'sawtooth';
   humOsc.frequency.value = 60;
@@ -93,6 +111,7 @@ export function unlockAudio(engine) {
   engine.ctx = ctx;
   engine.masterGain = masterGain;
   engine.windGain = windGain;
+  engine.rainGain = rainGain;
   engine.humGain = humGain;
   engine.noiseBuffer = noiseBuffer;
   engine.unlocked = true;
@@ -113,12 +132,11 @@ function playClockTick(engine, threat, isTock) {
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = 'triangle';
-  const baseFreq = isTock ? 980 : 1240;
-  // Pitch subtly drops/warps as threat climbs
+  const baseFreq = isTock ? 960 : 1220;
   osc.frequency.setValueAtTime(baseFreq * (1 - threat * 0.14), now);
   osc.frequency.exponentialRampToValueAtTime(240, now + 0.04);
 
-  const vol = 0.065 + threat * 0.065;
+  const vol = 0.06 + threat * 0.065;
   gain.gain.setValueAtTime(vol, now);
   gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
 
@@ -128,13 +146,13 @@ function playClockTick(engine, threat, isTock) {
   osc.stop(now + 0.06);
 }
 
-function playNoiseBurst(engine, pan, volume, freq, q, dur) {
+function playNoiseBurst(engine, pan, volume, freq, q, dur, filterType = 'bandpass') {
   const { ctx, masterGain, noiseBuffer } = engine;
   const now = ctx.currentTime;
   const src = ctx.createBufferSource();
   src.buffer = noiseBuffer;
   const filter = ctx.createBiquadFilter();
-  filter.type = 'bandpass';
+  filter.type = filterType;
   filter.frequency.value = freq;
   filter.Q.value = q;
   const gain = ctx.createGain();
@@ -167,13 +185,42 @@ function playThump(engine, pan, volume, startFreq, endFreq, dur) {
   osc.stop(now + dur + 0.02);
 }
 
+function playThunder(engine, pan, volume, pitch) {
+  // Initial distant snap + long low-pass rolling storm rumble
+  playNoiseBurst(engine, pan, volume * 0.42, 480 * pitch, 0.8, 0.45, 'lowpass');
+  playNoiseBurst(engine, pan * 0.5, volume * 0.65, 130 * pitch, 0.6, 2.8, 'lowpass');
+  playThump(engine, 0, volume * 0.5, 68 * pitch, 24, 2.2);
+}
+
+function playDoorbell(engine, pan, volume) {
+  // Classic two-tone suburban "ding-dong" — unsettlingly polite at 3:14 AM
+  const { ctx, masterGain } = engine;
+  const now = ctx.currentTime;
+  const panner = makePanner(ctx, pan);
+  panner.connect(masterGain);
+  const notes = [659.25, 523.25];
+  notes.forEach((freq, i) => {
+    const t = now + i * 0.42;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(volume * 0.22, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+    osc.connect(g);
+    g.connect(panner);
+    osc.start(t);
+    osc.stop(t + 0.95);
+  });
+}
+
 function playScareStinger(engine, pan, volume, pitch) {
   const { ctx, masterGain } = engine;
   const now = ctx.currentTime;
   const panner = makePanner(ctx, pan);
   panner.connect(masterGain);
 
-  // Dissonant saw/square screech chord
   const freqs = [290, 311, 587, 830];
   for (let i = 0; i < freqs.length; i++) {
     const osc = ctx.createOscillator();
@@ -188,10 +235,7 @@ function playScareStinger(engine, pan, volume, pitch) {
     osc.start(now);
     osc.stop(now + 0.75);
   }
-
-  // Heavy sub-bass drop
   playThump(engine, 0, volume * 0.62, 118, 28, 0.75);
-  // Harsh static blast
   playNoiseBurst(engine, pan, volume * 0.45, 2200, 0.7, 0.35);
 }
 
@@ -246,6 +290,15 @@ function dispatchAudioEvent(engine, type, pan, volume, pitch) {
       setTimeout(() => {
         if (engine.ctx) playThump(engine, pan, volume * 0.42, 132 * pitch, 40, 0.12);
       }, 160);
+      break;
+    case AUDIO_DOORBELL:
+      playDoorbell(engine, pan, volume);
+      break;
+    case AUDIO_THUNDER:
+      playThunder(engine, pan, volume, pitch);
+      break;
+    case AUDIO_DOOR_CREAK_OPEN:
+      playNoiseBurst(engine, pan, volume * 0.34, 340, 8.5, 0.72);
       break;
     case AUDIO_SCRAPE:
       playNoiseBurst(engine, pan, volume * 0.28, 1850 * pitch, 6.0, 0.42);
@@ -309,17 +362,13 @@ export function updateAudio(engine, state, dt) {
   }
 
   const now = engine.ctx.currentTime;
-  const targetMaster = state.muted ? 0.0 : 0.72;
-  engine.masterGain.gain.setTargetAtTime(targetMaster, now, 0.04);
+  engine.masterGain.gain.setTargetAtTime(state.muted ? 0.0 : 0.72, now, 0.04);
 
-  // Wind & breaker hum levels
-  const windLevel = state.phase === PHASE_PLAYING ? 0.03 + state.threatLevel * 0.065 : 0.025;
-  engine.windGain.gain.setTargetAtTime(windLevel, now, 0.2);
+  const storm = state.stormIntensity || 0.5;
+  engine.windGain.gain.setTargetAtTime(0.025 + storm * 0.055, now, 0.25);
+  engine.rainGain.gain.setTargetAtTime(0.03 + storm * 0.055, now, 0.25);
+  engine.humGain.gain.setTargetAtTime(state.phase === PHASE_PLAYING && state.powerOn ? 0.018 : 0.0, now, 0.15);
 
-  const humLevel = state.phase === PHASE_PLAYING && state.powerOn ? 0.018 : 0.0;
-  engine.humGain.gain.setTargetAtTime(humLevel, now, 0.15);
-
-  // Persistent ticking clock / metronome with tempo drift, skips, and eerie stops
   if (state.phase === PHASE_PLAYING && state.clockStoppedTimer <= 0) {
     const interval = 1.0 / Math.max(0.7, state.clockTempo);
     engine.tickAccum += dt;
@@ -334,7 +383,6 @@ export function updateAudio(engine, state, dt) {
     }
   }
 
-  // Drain flat audio event queue
   const q = state.audioQueue;
   for (let i = 0; i < q.count; i++) {
     dispatchAudioEvent(engine, q.types[i], q.pans[i], q.volumes[i], q.pitches[i]);

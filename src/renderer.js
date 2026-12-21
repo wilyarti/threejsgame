@@ -1,16 +1,18 @@
-// Three.js scene setup and state->visual synchronization.
-// Strictly reads from state struct and drives camera, lights, monsters, player rig, and scare FX.
+// Three.js scene setup & sync for "DON'T LET THEM IN".
+// Adds 3D falling rain streaks, dramatic storm lightning silhouetting mimics,
+// flickering liminal house lamps, and renders all 5 distinct mimic entity rigs.
 
 import * as THREE from 'three';
 import {
   PHASE_TITLE,
   PHASE_WIN,
+  PHASE_NIGHT_CLEAR,
   PHASE_LOSE,
   CAM_OVER_SHOULDER,
-  MONSTER_CLOWN,
   ENTRY_WINDOW,
   ENTRY_BREAKER,
   SCARE_BREACH_KILL,
+  SCARE_OPENED_DOOR,
 } from './constants.js';
 import { LAMP_DEF } from './houseLayout.js';
 import { createTextureBundle } from './textures.js';
@@ -18,10 +20,62 @@ import {
   buildHouseAndYard,
   buildEntryPointMeshes,
   buildPlayerRig,
+  buildEyelessRig,
+  buildShadowRig,
   buildClownRig,
   buildWendigoRig,
+  buildNeighborRig,
 } from './models.js';
 import { isEntrySecured } from './state.js';
+
+function createRainStreaks(scene, count = 420) {
+  const positions = new Float32Array(count * 2 * 3);
+  for (let i = 0; i < count; i++) {
+    let x = (Math.random() - 0.5) * 38;
+    let z = (Math.random() - 0.5) * 36;
+    // Keep rain streaks outside the house roof footprint
+    if (x > -7.8 && x < 7.8 && z > -6.3 && z < 6.3) {
+      x += x < 0 ? -9 : 9;
+    }
+    const y = Math.random() * 14;
+    const len = 0.85 + Math.random() * 0.45;
+    const idx = i * 6;
+    positions[idx] = x;
+    positions[idx + 1] = y;
+    positions[idx + 2] = z;
+    positions[idx + 3] = x - 0.14;
+    positions[idx + 4] = y - len;
+    positions[idx + 5] = z;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.LineBasicMaterial({
+    color: 0x9cbbe0,
+    transparent: true,
+    opacity: 0.42,
+  });
+  const lines = new THREE.LineSegments(geo, mat);
+  scene.add(lines);
+  return { lines, count, positions };
+}
+
+function updateRain(rain, dt, intensity) {
+  const pos = rain.positions;
+  const speed = 15 + intensity * 12;
+  for (let i = 0; i < rain.count; i++) {
+    const idx = i * 6;
+    pos[idx + 1] -= speed * dt;
+    pos[idx + 4] -= speed * dt;
+    if (pos[idx + 1] < -0.2) {
+      const y = 12 + Math.random() * 4;
+      const len = 0.85 + Math.random() * 0.45;
+      pos[idx + 1] = y;
+      pos[idx + 4] = y - len;
+    }
+  }
+  rain.lines.geometry.attributes.position.needsUpdate = true;
+  rain.lines.material.opacity = 0.25 + intensity * 0.35;
+}
 
 export function createRendererContext(canvas, state) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -33,21 +87,20 @@ export function createRendererContext(canvas, state) {
   renderer.toneMappingExposure = 1.05;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x070a14);
-  scene.fog = new THREE.FogExp2(0x070a14, 0.048);
+  scene.background = new THREE.Color(0x060912);
+  scene.fog = new THREE.FogExp2(0x060912, 0.052);
 
   const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 90);
   const textures = createTextureBundle();
 
-  // Build world geometry
   buildHouseAndYard(scene, textures);
   const entryHandles = buildEntryPointMeshes(scene, state.entryPoints, textures);
+  const rain = createRainStreaks(scene, 420);
 
-  // Ambient + cold moonlight directional light
-  const ambientLight = new THREE.AmbientLight(0x283654, 0.55);
+  const ambientLight = new THREE.AmbientLight(0x23314d, 0.52);
   scene.add(ambientLight);
 
-  const moonLight = new THREE.DirectionalLight(0x88aaff, 1.15);
+  const moonLight = new THREE.DirectionalLight(0x88aaff, 1.05);
   moonLight.position.set(-14, 22, 16);
   moonLight.castShadow = true;
   moonLight.shadow.mapSize.set(1024, 1024);
@@ -59,47 +112,47 @@ export function createRendererContext(canvas, state) {
   moonLight.shadow.camera.bottom = -20;
   scene.add(moonLight);
 
-  // Emergency red utility glow when breaker trips
   const emergencyLight = new THREE.PointLight(0xff2218, 0, 12);
   emergencyLight.position.set(6.5, 2.4, -4.0);
   scene.add(emergencyLight);
 
-  // Flickering interior warm lamps
   const lamps = [];
   for (let i = 0; i < LAMP_DEF.length; i++) {
     const d = LAMP_DEF[i];
     const light = new THREE.PointLight(d.color, d.intensity, d.distance, 1.6);
     light.position.set(d.x, d.y, d.z);
     scene.add(light);
-
     const bulb = new THREE.Mesh(
       new THREE.BoxGeometry(0.28, 0.14, 0.28),
       new THREE.MeshBasicMaterial({ color: d.color })
     );
     bulb.position.set(d.x, d.y + 0.12, d.z);
     scene.add(bulb);
-
     lamps.push({ light, bulb, baseIntensity: d.intensity, baseColor: d.color });
   }
 
-  // Player flashlight cone
   const flashlight = new THREE.SpotLight(0xfff1d4, 26, 20, Math.PI / 5.8, 0.55, 1.25);
   flashlight.castShadow = true;
   flashlight.shadow.mapSize.set(512, 512);
   scene.add(flashlight);
   scene.add(flashlight.target);
 
-  // Articulated Roblox player rig (visible in Over-Shoulder view)
   const playerRig = buildPlayerRig(textures, state.players[0].shirtColor);
   scene.add(playerRig.root);
 
-  // Monsters
-  const clownRig = buildClownRig(textures);
-  const wendigoRig = buildWendigoRig();
-  scene.add(clownRig.root);
-  scene.add(wendigoRig.root);
+  // All 5 distinct mimic entity rigs matching MONSTER_* enum order (0..4)
+  const monsterRigs = [
+    buildEyelessRig(),
+    buildShadowRig(),
+    buildClownRig(textures),
+    buildWendigoRig(),
+    buildNeighborRig(),
+  ];
+  for (let i = 0; i < monsterRigs.length; i++) {
+    scene.add(monsterRigs[i].root);
+  }
 
-  // Hallway silhouette flash figure (spooky tall dark Roblox cutout)
+  // Hallway silhouette flash figure
   const silhouetteMat = new THREE.MeshBasicMaterial({ color: 0x050508 });
   const silhouette = new THREE.Group();
   const sBody = new THREE.Mesh(new THREE.BoxGeometry(0.72, 2.55, 0.36), silhouetteMat);
@@ -131,8 +184,9 @@ export function createRendererContext(canvas, state) {
     lamps,
     flashlight,
     entryHandles,
+    rain,
     playerRig,
-    monsterRigs: [clownRig, wendigoRig],
+    monsterRigs,
     silhouette,
     dispose() {
       window.removeEventListener('resize', handleResize);
@@ -142,12 +196,12 @@ export function createRendererContext(canvas, state) {
 }
 
 function animateLimbs(rig, phase, active) {
-  const amp = active ? 0.58 : 0.05;
+  const amp = active ? 0.55 : 0.05;
   const s = Math.sin(phase) * amp;
   rig.leftLegPivot.rotation.x = s;
   rig.rightLegPivot.rotation.x = -s;
-  rig.leftArmPivot.rotation.x = -s * 0.7;
-  rig.rightArmPivot.rotation.x = s * 0.7;
+  rig.leftArmPivot.rotation.x = -s * 0.65;
+  rig.rightArmPivot.rotation.x = s * 0.65;
 }
 
 export function renderScene(ctx, state, dt) {
@@ -161,31 +215,36 @@ export function renderScene(ctx, state, dt) {
     lamps,
     flashlight,
     entryHandles,
+    rain,
     playerRig,
     monsterRigs,
     silhouette,
   } = ctx;
 
   const player = state.players[state.localPlayerId];
+  const isDawn = state.phase === PHASE_WIN || state.phase === PHASE_NIGHT_CLEAR;
 
-  // === Atmosphere & Dawn Sunrise Shift ===
-  const dawnFactor = Math.max(0, (state.nightProgress - 0.82) / 0.18);
-  const nightColor = new THREE.Color(0x070a14);
-  const dawnColor = new THREE.Color(state.phase === PHASE_WIN ? 0xffa86a : 0x2d3556);
-  const skyColor = nightColor.clone().lerp(dawnColor, state.phase === PHASE_WIN ? 1.0 : dawnFactor);
+  // Heavy rain streaks
+  rain.lines.visible = !isDawn;
+  if (!isDawn) updateRain(rain, dt, state.stormIntensity || 0.5);
+
+  // Storm sky, lightning flashes & dawn sunrise transition
+  const dawnFactor = Math.max(0, (state.nightProgress - 0.8) / 0.2);
+  const nightColor = new THREE.Color(0x060912);
+  const dawnColor = new THREE.Color(isDawn ? 0xffa86a : 0x2a3352);
+  const skyColor = nightColor.clone().lerp(dawnColor, isDawn ? 1.0 : dawnFactor);
 
   if (state.lightningFlash > 0.05) {
-    skyColor.lerp(new THREE.Color(0xbcd8ff), state.lightningFlash * 0.65);
+    skyColor.lerp(new THREE.Color(0xc4dcff), state.lightningFlash * 0.72);
   }
   scene.background = skyColor;
   scene.fog.color.copy(skyColor);
-  scene.fog.density = state.phase === PHASE_WIN ? 0.018 : 0.048 - dawnFactor * 0.022;
+  scene.fog.density = isDawn ? 0.018 : 0.052 - dawnFactor * 0.022;
 
-  moonLight.intensity = 1.15 + state.lightningFlash * 4.5 + dawnFactor * 1.4;
-  ambientLight.intensity = state.powerOn ? 0.55 + dawnFactor * 0.45 : 0.24 + dawnFactor * 0.35;
+  moonLight.intensity = 1.05 + state.lightningFlash * 5.2 + dawnFactor * 1.4;
+  ambientLight.intensity = state.powerOn ? 0.5 + dawnFactor * 0.45 : 0.22 + dawnFactor * 0.35;
   emergencyLight.intensity = state.powerOn ? 0 : 4.2 + Math.sin(state.simTime * 7.5) * 2.2;
 
-  // Interior warm lamps flicker
   for (let i = 0; i < lamps.length; i++) {
     const l = lamps[i];
     const localFlicker = state.lampFlicker * (0.94 + 0.06 * Math.sin(state.simTime * (8.5 + i * 1.7)));
@@ -193,12 +252,10 @@ export function renderScene(ctx, state, dt) {
     l.bulb.material.color.setHex(l.baseColor).multiplyScalar(Math.max(0.18, localFlicker));
   }
 
-  // === Entry Point Visuals (locks, shutters, boards, cracks, breaker LED) ===
   for (let i = 0; i < state.entryPoints.length; i++) {
     const e = state.entryPoints[i];
     const h = entryHandles[i];
 
-    // Shake / rattle when monster attacks or knocks
     if (e.rattleTimer > 0) {
       const jitter = Math.sin(state.simTime * 58) * 0.06;
       h.group.position.x = h.baseX + jitter * (e.nz !== 0 ? 1 : 0);
@@ -211,10 +268,7 @@ export function renderScene(ctx, state, dt) {
     for (let b = 0; b < h.boards.length; b++) {
       h.boards[b].visible = b < e.boards;
     }
-
-    if (h.lockMesh) {
-      h.lockMesh.material.color.setHex(e.locked ? 0x34c759 : 0x7a7f88);
-    }
+    if (h.lockMesh) h.lockMesh.material.color.setHex(e.locked ? 0x34c759 : 0x7a7f88);
 
     if (e.kind === ENTRY_WINDOW && h.shutterL && h.shutterR) {
       const targetX = e.shuttersClosed ? 0.44 : 1.32;
@@ -222,29 +276,32 @@ export function renderScene(ctx, state, dt) {
       h.shutterR.position.x += (targetX - h.shutterR.position.x) * Math.min(1, dt * 8);
     }
 
-    if (h.crackMesh) {
-      h.crackMesh.visible = e.cracked;
-    }
-
-    if (h.breakerLever) {
-      h.breakerLever.rotation.x = e.powerOn ? -0.45 : 0.45;
-    }
-
+    if (h.crackMesh) h.crackMesh.visible = e.cracked;
+    if (h.breakerLever) h.breakerLever.rotation.x = e.powerOn ? -0.45 : 0.45;
     if (h.statusLed) {
       if (e.kind === ENTRY_BREAKER) {
         h.statusLed.material.color.setHex(e.powerOn ? 0x34c759 : 0xff3b30);
       } else {
         const secured = isEntrySecured(e);
-        const underAttack = e.monsterPressure > 0.25;
-        h.statusLed.material.color.setHex(underAttack ? 0xff9f0a : secured ? 0x34c759 : 0xff3b30);
+        const luring = e.mimicPleaActive || e.monsterPressure > 0.25;
+        h.statusLed.material.color.setHex(luring ? 0xff9f0a : secured ? 0x34c759 : 0xff3b30);
       }
     }
   }
 
-  // === Monsters ===
+  // Sync all 5 mimic rigs
   for (let i = 0; i < state.monsters.length; i++) {
     const m = state.monsters[i];
     const rig = monsterRigs[i];
+    if (!rig) continue;
+    const isBreachTarget =
+      state.phase === PHASE_LOSE &&
+      (state.scareState.activeType === SCARE_BREACH_KILL || state.scareState.activeType === SCARE_OPENED_DOOR) &&
+      state.breachMonsterKind === m.kind;
+
+    rig.root.visible = isBreachTarget || (m.active && !m.flickerHidden);
+    if (!rig.root.visible) continue;
+
     if (m.scareOverrideTimer > 0) {
       rig.root.position.set(m.scareX, m.scareY, m.scareZ);
       rig.root.rotation.y = m.scareYaw;
@@ -253,12 +310,9 @@ export function renderScene(ctx, state, dt) {
       rig.root.rotation.y = m.yaw;
     }
     animateLimbs(rig, m.walkPhase, true);
-    if (rig.balloon) {
-      rig.balloon.position.y = 0.55 + Math.sin(state.simTime * 2.8) * 0.08;
-    }
+    if (rig.balloon) rig.balloon.position.y = 0.55 + Math.sin(state.simTime * 2.8) * 0.08;
   }
 
-  // Hallway silhouette flash
   if (state.scareState.silhouetteFlash > 0.05) {
     silhouette.visible = true;
     silhouette.position.set(0, 0, state.scareState.silhouetteZ);
@@ -267,30 +321,31 @@ export function renderScene(ctx, state, dt) {
     silhouette.visible = false;
   }
 
-  // === Camera + Player Rig ===
   if (state.phase === PHASE_TITLE) {
-    // Sweeping dramatic title screen view of the house front porch & moonlit yard
-    const t = state.simTime * 0.22;
-    camera.position.set(Math.sin(t) * 11.5, 4.4, 15.8 + Math.cos(t) * 1.4);
-    camera.lookAt(0, 1.8, 3.5);
+    const t = state.simTime * 0.2;
+    camera.position.set(Math.sin(t) * 11.2, 4.1, 15.8 + Math.cos(t) * 1.4);
+    camera.lookAt(0, 1.8, 3.8);
     flashlight.intensity = 0;
     playerRig.root.visible = false;
-  } else if (state.phase === PHASE_LOSE && state.scareState.activeType === SCARE_BREACH_KILL) {
-    // Close-up camera-shake jump scare on breach!
+  } else if (
+    state.phase === PHASE_LOSE &&
+    (state.scareState.activeType === SCARE_BREACH_KILL || state.scareState.activeType === SCARE_OPENED_DOOR)
+  ) {
     const shake = state.cameraShake * 0.16;
-    const monsterRig = monsterRigs[state.breachMonsterKind === MONSTER_CLOWN ? 0 : 1];
-    monsterRig.root.position.set(0, 0, 0);
-    monsterRig.root.rotation.y = 0;
-    const faceY = state.breachMonsterKind === MONSTER_CLOWN ? 2.34 : 3.04;
+    const rig = monsterRigs[state.breachMonsterKind] || monsterRigs[0];
+    rig.root.visible = true;
+    rig.root.position.set(0, 0, 0);
+    rig.root.rotation.y = 0;
+    const faceY = rig.faceY || 2.4;
     camera.position.set(
       (Math.random() - 0.5) * shake,
       faceY + (Math.random() - 0.5) * shake,
-      1.15 + Math.sin(state.simTime * 22) * 0.12
+      1.12 + Math.sin(state.simTime * 22) * 0.12
     );
     camera.lookAt(0, faceY, 0);
     flashlight.position.copy(camera.position);
     flashlight.target.position.set(0, faceY, 0);
-    flashlight.intensity = 32;
+    flashlight.intensity = 34;
     playerRig.root.visible = false;
   } else {
     const shakeAmp = state.cameraShake * 0.12;
@@ -313,11 +368,7 @@ export function renderScene(ctx, state, dt) {
         .addScaledVector(lookDir, -2.55)
         .addScaledVector(rightDir, 0.72);
       camera.position.x += sx;
-      camera.lookAt(
-        player.x + lookDir.x * 5,
-        1.75 + player.pitch * 3.2,
-        player.z + lookDir.z * 5
-      );
+      camera.lookAt(player.x + lookDir.x * 5, 1.75 + player.pitch * 3.2, player.z + lookDir.z * 5);
     } else {
       playerRig.root.visible = false;
       camera.position.set(player.x + sx, 1.62 + bob + sy, player.z);
@@ -328,7 +379,6 @@ export function renderScene(ctx, state, dt) {
       );
     }
 
-    // Flashlight follows camera look
     flashlight.position.copy(camera.position);
     flashlight.target.position.copy(camera.position).addScaledVector(lookDir, 6);
     flashlight.intensity = player.flashlightOn ? 26 * (0.45 + 0.55 * (player.battery / 100)) : 0;

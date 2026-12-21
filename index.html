@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Lockdown Night — Roblox-Style 3D Horror</title>
+    <title>DON'T LET THEM IN — Don't Open the Door</title>
     <link rel="stylesheet" href="styles.css" />
     <script type="importmap">
       {
@@ -21,35 +21,38 @@
     <!-- Title Overlay -->
     <div id="title-overlay" class="overlay">
       <div class="card">
-        <div class="eyebrow">12:00 AM — 6:00 AM</div>
-        <h1>LOCKDOWN NIGHT</h1>
+        <div class="eyebrow">3:14 AM • HEAVY STORM • NIGHTS 1–5</div>
+        <h1>DON'T LET THEM IN</h1>
         <p class="subtitle">
-          Lock doors, shutter &amp; board windows, latch the basement hatch, and keep the breaker online until dawn.
+          <em>Don't Open the Door.</em> Five mimic entities lurk outside in the fog and rain, knocking politely with fake pleas. Peek to spot the tells, lock down every entry point, and survive until 6:00 AM.
         </p>
         <div class="controls-grid">
           <div><kbd>WASD</kbd> Move</div>
           <div><kbd>Mouse</kbd> Look (or drag)</div>
           <div><kbd>Shift</kbd> Sprint</div>
           <div><kbd>E</kbd> / Click Hold: Lock &amp; Board</div>
-          <div><kbd>Q</kbd> Peek Door/Window</div>
+          <div><kbd>Q</kbd> Peek for Mimic Tells</div>
+          <div><kbd>O</kbd> Open Door (Risky!)</div>
           <div><kbd>F</kbd> Flashlight</div>
           <div><kbd>V</kbd> Camera View</div>
-          <div><kbd>M</kbd> Mute Audio</div>
         </div>
-        <button id="btn-start" class="btn-primary">PLAY NIGHT</button>
+        <button id="btn-start" class="btn-primary">PLAY NIGHT 1</button>
       </div>
     </div>
 
     <!-- In-Game HUD -->
     <div id="hud" class="hidden">
       <div class="hud-top-left">
-        <div id="hud-clock" class="clock">12:00 AM</div>
+        <div id="hud-night" class="night-tag">NIGHT 1 / 5</div>
+        <div id="hud-clock" class="clock">3:14 AM</div>
         <div class="meta-row">
           <span id="hud-room">Hallway</span>
           <span class="dot">•</span>
           <span>Secured <strong id="hud-secured">0/7</strong></span>
           <span class="dot">•</span>
           <span>House <strong id="hud-integrity">100%</strong></span>
+          <span class="dot">•</span>
+          <span>Mimics <strong id="hud-mimics">2/5</strong></span>
         </div>
         <div id="hud-power" class="badge badge-ok">POWER ON</div>
       </div>
@@ -65,6 +68,7 @@
       <div id="status-toast" class="toast hidden"></div>
 
       <div id="interact-prompt" class="interact hidden">
+        <div id="interact-plea" class="plea hidden"></div>
         <div id="interact-text"></div>
         <div class="interact-bar"><div id="interact-fill"></div></div>
       </div>
@@ -93,12 +97,25 @@
       </div>
     </div>
 
+    <!-- Night Survived Transition Overlay -->
+    <div id="night-overlay" class="overlay hidden">
+      <div class="card">
+        <div class="eyebrow">DAWN BREAKS • STORM CONTINUES</div>
+        <h2 id="night-clear-title" class="end-win">NIGHT 1 SURVIVED</h2>
+        <p id="night-clear-stats" class="subtitle"></p>
+        <button id="btn-next-night" class="btn-primary">NEXT NIGHT [ENTER]</button>
+      </div>
+    </div>
+
     <!-- Win / Lose Overlay -->
     <div id="end-overlay" class="overlay hidden">
       <div class="card">
-        <h2 id="end-title">BREACHED</h2>
+        <h2 id="end-title">YOU LET THEM IN</h2>
         <p id="end-subtitle" class="subtitle"></p>
-        <button id="btn-restart" class="btn-primary">PLAY AGAIN [R]</button>
+        <div class="btn-stack">
+          <button id="btn-endless" class="btn-secondary hidden">CONTINUE ENDLESS NIGHT</button>
+          <button id="btn-restart" class="btn-primary">PLAY AGAIN [R]</button>
+        </div>
       </div>
     </div>
 

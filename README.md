@@ -1,10 +1,8 @@
-# Lockdown Night — 3D Roblox-Style Horror Game
+# DON'T LET THEM IN — *Don't Open the Door*
 
-A pure ES6 + Three.js browser horror game built with **Casey Muratori-style flat state structs**, strict separation of state and logic, a fixed-timestep simulation loop, procedural Roblox-style blocky 3D rigs/textures, 100% procedural Web Audio API sound design, and an unpredictable input-driven jump-scare system.
+A 3D Roblox-style horror browser game built with **Three.js** and **Casey Muratori-style pure ES6 flat-state modules**. Survive Nights 1–5 (plus Endless Night 6+) starting at **3:14 AM** during a heavy storm as five distinct mimic entities try to trick you into opening the door.
 
 ## Quick Start
-
-Serve the repository root over HTTP (ES modules + importmap require a local server):
 
 ```bash
 npm run dev
@@ -12,62 +10,52 @@ npm run dev
 python3 -m http.server 8080
 ```
 
-Then open `http://localhost:8080` in your browser.
-
-### Checks & Tests
+Then open `http://localhost:8080`.
 
 ```bash
-npm run check   # Syntax-checks all ES6 modules
-npm test        # Runs headless pure-Node simulation invariants (no DOM/Three needed)
+npm run check   # Syntax-check all ES6 modules
+npm test        # Headless pure-Node simulation test (3:14 AM clock, 5 mimics, breach & Nights 1–5)
 ```
 
 ## Controls
 
-| Key / Input | Action |
+| Input | Action |
 |---|---|
 | `WASD` / `Arrow Up/Down` | Move |
 | `Mouse` (Pointer Lock, or click-drag fallback) | Look around |
 | `Arrow Left / Right` | Turn fallback |
-| `Shift` | Sprint (uses stamina, louder footsteps) |
-| Hold `E` / Left-Click | Lock door, close window shutters, hammer barricade boards, latch hatch, restore breaker |
-| `Q` | Peek door / window for lurking monsters |
+| `Shift` | Sprint (stamina, louder footsteps) |
+| Hold `E` / Left-Click | Lock door, close shutters, barricade boards, latch hatch, restore breaker |
+| `Q` | Peek door/window to reveal mimic tells |
+| `O` | Open door / window (triggers instant breach if a mimic is outside!) |
 | `F` | Toggle flashlight |
-| `V` | Toggle First-Person / Roblox Over-Shoulder view |
+| `V` | Toggle First-Person / Over-Shoulder view |
 | `M` | Mute / unmute audio |
-| `R` | Instant replay after win or lose |
+| `Enter` / `N` | Advance to next night after surviving 6:00 AM |
+| `R` | Replay from Night 1 |
 
-## Architecture Highlights
+## The 5 Mimic Entities
 
-- **`src/constants.js`** — Flat numeric enums and tuning constants (zero classes).
-- **`src/state.js`** — `createGameState()` returns plain flat structs + TypedArrays (`audioQueue`, `scareState.cooldowns`). Players live in `state.players[]` for clean multiplayer readiness.
-- **`src/houseLayout.js`** — Single source of truth for rooms, wall AABBs, furniture, flickering lamps, yard waypoints, and all 8 interactive entry points:
-  1. Front Door
-  2. Back Door
-  3. Living Room Window
-  4. Kitchen Window
-  5. Bedroom Window
-  6. Porch Window
-  7. Basement Hatch
-  8. Power Breaker Box
-- **`src/simulation.js`** — Pure `stepSimulation(state, input, dt)` with zero DOM/Three/Audio dependencies. Verified directly by `tests/sim.test.js`.
-- **`src/scares.js`** — Input-driven + randomized jump-scare engine. Tracks player telemetry inside `state.scareTelemetry`:
-  - Stillness duration
-  - Mouse whip / look angular velocity
-  - Hovering near windows/doors
-  - Holding `E` to lock/barricade
-  - Turning away after checking an entry point
-  - Repeated door-checking
-  Combined with weighted dice rolls, randomized cooldowns, and false-alarm knocks/clock stops so scares never follow a predictable timer.
-- **`src/textures.js`** — Procedural canvas textures (Roblox studs, wood planks, wallpaper, siding, grass, bark, cracked glass, grinning clown face, classic player face).
-- **`src/models.js`** — Procedural blocky rigs for the player, **Smiling Clown** (chalk-white face, jagged red grin, ruffled collar, puffy red hair, red balloon), **Antlered Wendigo** (tall gaunt rig, glowing pale eyes, branching antlers), house, porch, fence, and trees.
-- **`src/renderer.js`** — Three.js scene synchronization with flashlight cone, flickering warm lamps vs. cold moonlight, storm lightning, red emergency power-out lighting, dawn sunrise transition, and breach close-up camera shake.
-- **`src/audio.js`** — 100% procedural Web Audio API: drifting/skipping/stopping ticking clock, wind bed, breaker electrical hum, stereo-panned knocks/scrapes/creaks, lock/barricade SFX, footsteps, clown laugh, glass crack, and layered jump-scare stingers.
-- **`src/netAdapter.js`** — Multiplayer-ready adapter interface (`local` default, plus documented `webrtc` and `socketio` hook stubs) plugging straight into `state.players[]` and `state.entryPoints[]`.
+1. **Pale Eyeless Creature** *(Night 1+)* — Blank pale blocky humanoid with no eyes and long pale arms.
+2. **The Neighbor Mimic** *(Night 1+)* — Deceptively normal figure in a raincoat knocking politely with fake human pleas.
+3. **Shadow Intruder** *(Night 2+)* — Tall void silhouette flickering between frames in the fog and dark hallways.
+4. **The Mimic Clown** *(Night 3+)* — Chalk-white grinning mimic with red hair tufts, ruffled collar, and a floating red balloon.
+5. **The Antlered Mimic** *(Night 4+)* — Tall gaunt antlered stalker scraping outside in the storm.
 
-## Multiplayer Hook (`src/netAdapter.js`)
+## Multi-Night Progression
 
-Solo play runs out of the box with zero server using `createNetAdapter({ mode: 'local' })`. To wire multiplayer (PeerJS/WebRTC DataChannels or Socket.IO):
+Each night runs from **3:14 AM to 6:00 AM** during an escalating heavy storm (falling 3D rain streaks, periodic lightning flashes revealing mimics outside windows, rolling procedural thunder, muffled rain, doorbell rings, and drifting/skipping ticking clock).
 
-1. Call `adapter.connect(state, endpointUrl)`.
-2. Forward local inputs via `adapter.sendInput(state.localPlayerId, input)`.
-3. Feed incoming snapshots to `adapter.applySnapshot(state, snapshot)` (preserves local player prediction while syncing remote players and shared entry-point locks/boards/breaker state).
+- **Night 1**: 2 mimics active (Pale Eyeless Creature, Neighbor Mimic)
+- **Night 2**: 3 mimics (+ Shadow Intruder)
+- **Night 3**: 4 mimics (+ The Mimic Clown)
+- **Night 4**: All 5 mimics (+ The Antlered Mimic)
+- **Night 5**: All 5 mimics at peak storm & aggression
+- **Night 6+**: Optional Endless mode after surviving all 5 story nights
+
+## Architecture
+
+- Pure ES6 flat structs & TypedArrays (`src/state.js`, `src/constants.js`), fixed `60 Hz` `stepSimulation(state, input, dt)` (`src/simulation.js`), single-source-of-truth floor plan & entry points (`src/houseLayout.js`).
+- Unpredictable input-driven + randomized jump-scare engine (`src/scares.js`) including `SCARE_OPENED_DOOR` and `SCARE_LIGHTNING_REVEAL`.
+- 100% procedural Web Audio API (`src/audio.js`) including muffled storm rain, rolling thunder, doorbell chime, door creak open, and layered stingers.
+- Multiplayer-ready hook (`src/netAdapter.js`) operating on `state.players[]` and `state.entryPoints[]`.

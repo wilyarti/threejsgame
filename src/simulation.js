@@ -1,8 +1,9 @@
-// Pure fixed-timestep simulation logic.
+// Pure fixed-timestep simulation logic for "DON'T LET THEM IN" (Don't Open the Door).
 // Zero DOM, zero Three.js, zero Web Audio imports — runs cleanly in both browser and Node tests.
 
 import {
   PHASE_PLAYING,
+  PHASE_NIGHT_CLEAR,
   PHASE_WIN,
   PHASE_LOSE,
   CAM_FIRST_PERSON,
@@ -19,13 +20,20 @@ import {
   ENTRY_WINDOW,
   ENTRY_HATCH,
   ENTRY_BREAKER,
+  MONSTER_DEFS,
+  MONSTER_EYELESS,
+  MONSTER_SHADOW,
+  MONSTER_CLOWN,
+  MONSTER_ANTLERED,
+  MONSTER_NEIGHBOR,
+  MSTATE_INACTIVE,
   MSTATE_STALKING,
   MSTATE_APPROACHING,
-  MSTATE_PEEKING,
+  MSTATE_LURING,
   MSTATE_ATTACKING,
   MSTATE_RETREATING,
-  MONSTER_CLOWN,
   SCARE_BREACH_KILL,
+  SCARE_OPENED_DOOR,
   AUDIO_LOCK,
   AUDIO_BARRICADE,
   AUDIO_SHUTTER,
@@ -39,6 +47,9 @@ import {
   AUDIO_BREACH,
   AUDIO_WIN_DAWN,
   AUDIO_PEEP,
+  AUDIO_DOORBELL,
+  AUDIO_THUNDER,
+  AUDIO_DOOR_CREAK_OPEN,
 } from './constants.js';
 import {
   WALL_SEGMENTS,
@@ -55,10 +66,11 @@ import {
   pushAudioEvent,
   getEntrySecurityScore,
   computeStereoPan,
+  resetForNight,
 } from './state.js';
 import { updateScareSystem, triggerScare } from './scares.js';
 
-function setStatusMessage(state, text, duration = 2.6) {
+function setStatusMessage(state, text, duration = 3.0) {
   state.statusMessage = text;
   state.statusMessageTimer = duration;
 }
@@ -72,7 +84,6 @@ function circleIntersectsAABB(cx, cz, r, minX, maxX, minZ, maxZ) {
 }
 
 function collidesWithWorld(x, z, r) {
-  // Keep player safely inside house walls (and porch bounds if needed)
   if (
     x < HOUSE_MIN_X + r + 0.1 ||
     x > HOUSE_MAX_X - r - 0.1 ||
@@ -84,9 +95,7 @@ function collidesWithWorld(x, z, r) {
 
   for (let i = 0; i < WALL_SEGMENTS.length; i++) {
     const w = WALL_SEGMENTS[i];
-    if (circleIntersectsAABB(x, z, r, w.minX, w.maxX, w.minZ, w.maxZ)) {
-      return true;
-    }
+    if (circleIntersectsAABB(x, z, r, w.minX, w.maxX, w.minZ, w.maxZ)) return true;
   }
 
   for (let i = 0; i < FURNITURE.length; i++) {
@@ -94,9 +103,7 @@ function collidesWithWorld(x, z, r) {
     if (!f.collide) continue;
     const hw = f.w * 0.5;
     const hd = f.d * 0.5;
-    if (circleIntersectsAABB(x, z, r, f.x - hw, f.x + hw, f.z - hd, f.z + hd)) {
-      return true;
-    }
+    if (circleIntersectsAABB(x, z, r, f.x - hw, f.x + hw, f.z - hd, f.z + hd)) return true;
   }
 
   return false;
@@ -115,8 +122,7 @@ function findLookedAtEntry(state, player) {
     const dist = Math.hypot(dx, dz);
     if (dist > INTERACT_RANGE) continue;
     const dot = (dx * fx + dz * fz) / (dist || 1);
-    // Allow slightly looser angle when looking down at basement hatch
-    const minDot = e.kind === ENTRY_HATCH ? 0.35 : 0.58;
+    const minDot = e.kind === ENTRY_HATCH ? 0.35 : 0.56;
     if (dot < minDot) continue;
     const score = dot * 2.0 - dist * 0.35;
     if (score > bestScore) {
@@ -129,40 +135,68 @@ function findLookedAtEntry(state, player) {
 
 function getInteractDuration(entry) {
   if (entry.kind === ENTRY_BREAKER) return 0.7;
-  if (entry.kind === ENTRY_WINDOW) {
-    return entry.shuttersClosed ? 1.15 : 0.65;
-  }
+  if (entry.kind === ENTRY_WINDOW) return entry.shuttersClosed ? 1.15 : 0.65;
   return entry.locked ? 1.2 : 0.75;
 }
 
 export function getInteractPrompt(entry) {
   if (!entry) return '';
   if (entry.kind === ENTRY_BREAKER) {
-    return entry.powerOn ? 'Power Online' : 'Hold [E] Restore Breaker Power';
+    return entry.powerOn ? 'Breaker Online' : 'Hold [E] Restore Breaker';
   }
   if (entry.kind === ENTRY_WINDOW) {
     if (!entry.shuttersClosed) return `Hold [E] Close ${entry.label} Shutters`;
-    if (entry.boards < entry.maxBoards) {
-      return `Hold [E] Board Up (${entry.boards}/${entry.maxBoards})`;
-    }
+    if (entry.boards < entry.maxBoards) return `Hold [E] Board Up (${entry.boards}/${entry.maxBoards})`;
     if (entry.integrity < 95) return `Hold [E] Reinforce ${entry.label}`;
     return `${entry.label} Secured`;
   }
   if (entry.kind === ENTRY_HATCH) {
     if (!entry.locked) return 'Hold [E] Latch Basement Hatch';
-    if (entry.boards < entry.maxBoards) {
-      return `Hold [E] Bar Hatch (${entry.boards}/${entry.maxBoards})`;
-    }
+    if (entry.boards < entry.maxBoards) return `Hold [E] Bar Hatch (${entry.boards}/${entry.maxBoards})`;
     if (entry.integrity < 95) return 'Hold [E] Reinforce Hatch';
     return 'Basement Hatch Secured';
   }
-  // Door
   if (!entry.locked) return `Hold [E] Lock ${entry.label}`;
-  if (entry.boards < entry.maxBoards) {
-    return `Hold [E] Barricade ${entry.label} (${entry.boards}/${entry.maxBoards})`;
-  }
+  if (entry.boards < entry.maxBoards) return `Hold [E] Barricade ${entry.label} (${entry.boards}/${entry.maxBoards})`;
   if (entry.integrity < 95) return `Hold [E] Reinforce ${entry.label}`;
   return `${entry.label} Secured`;
+}
+
+export function startNextNight(state) {
+  const next = state.nightNumber + 1;
+  resetForNight(state, next);
+  state.phase = PHASE_PLAYING;
+  setStatusMessage(state, `NIGHT ${next} — 3:14 AM. Don't let them in.`, 3.8);
+  return state;
+}
+
+export function attemptOpenEntry(state, entryId) {
+  const entry = state.entryPoints[entryId];
+  if (!entry || entry.kind === ENTRY_BREAKER) return { breached: false };
+  const player = state.players[state.localPlayerId];
+  const pan = computeStereoPan(player, entry.x, entry.z);
+
+  if (entry.peepMonsterVisible >= 0 || entry.mimicPleaActive) {
+    const kind = entry.peepMonsterVisible >= 0 ? entry.peepMonsterVisible : MONSTER_NEIGHBOR;
+    const mDef = MONSTER_DEFS[kind];
+    entry.breached = true;
+    entry.integrity = 0;
+    state.doorsOpenedUnsafe++;
+    state.phase = PHASE_LOSE;
+    state.breachEntryId = entry.id;
+    state.breachMonsterKind = kind;
+    state.loseReason = `You opened the ${entry.label} and let ${mDef.name} inside!`;
+    pushAudioEvent(state, AUDIO_BREACH, pan, 1.0, 0.92);
+    triggerScare(state, SCARE_OPENED_DOOR, { entryId: entry.id, monsterKind: kind });
+    return { breached: true, monsterKind: kind };
+  }
+
+  // Empty doorway — eerie draft & sanity drop
+  pushAudioEvent(state, AUDIO_DOOR_CREAK_OPEN, pan, 0.72, 1.0);
+  player.sanity = Math.max(0, player.sanity - 8);
+  entry.locked = false;
+  setStatusMessage(state, `Nothing at ${entry.label}... cold rain pours in. Re-lock it!`, 2.8);
+  return { breached: false };
 }
 
 function completeEntryInteraction(state, player, entry) {
@@ -172,17 +206,24 @@ function completeEntryInteraction(state, player, entry) {
     if (!entry.powerOn) {
       entry.powerOn = true;
       state.powerOn = true;
-      state.breakerTripTimer = randRange(state.rng, 32, 54);
-      setStatusMessage(state, 'Power restored. Lights back online.');
+      state.breakerTripTimer = Math.max(18, randRange(state.rng, 28, 46) - state.nightNumber * 2);
+      setStatusMessage(state, 'Power restored. Hallway lights online.');
       pushAudioEvent(state, AUDIO_BREAKER_ON, pan, 0.9, 1.0);
     }
     return;
   }
 
+  // Securing an entry while a mimic is knocking counts as resisting the lure!
+  if (entry.mimicPleaActive) {
+    state.tricksResisted++;
+    entry.mimicPleaActive = false;
+    entry.mimicPleaText = '';
+  }
+
   if (entry.kind === ENTRY_WINDOW) {
     if (!entry.shuttersClosed) {
       entry.shuttersClosed = true;
-      setStatusMessage(state, `${entry.label} shutters closed.`);
+      setStatusMessage(state, `${entry.label} shutters shut.`);
       pushAudioEvent(state, AUDIO_SHUTTER, pan, 0.85, 1.0);
     } else if (entry.boards < entry.maxBoards) {
       entry.boards++;
@@ -197,7 +238,6 @@ function completeEntryInteraction(state, player, entry) {
       pushAudioEvent(state, AUDIO_BARRICADE, pan, 0.8, 1.06);
     }
   } else {
-    // Door or Basement Hatch
     if (!entry.locked) {
       entry.locked = true;
       setStatusMessage(state, `${entry.label} locked.`);
@@ -214,7 +254,6 @@ function completeEntryInteraction(state, player, entry) {
     }
   }
 
-  // Track repeated compulsive door checks for jump-scare telemetry
   if (state.simTime - entry.lastCheckedTime < 7.5) {
     entry.checkCountWindow++;
   } else {
@@ -224,7 +263,6 @@ function completeEntryInteraction(state, player, entry) {
 }
 
 function stepPlayer(state, player, input, dt) {
-  // Mouse look + keyboard fallback turning
   const mouseSens = 0.0024;
   player.yaw -= input.mouseDeltaX * mouseSens;
   player.pitch -= input.mouseDeltaY * mouseSens;
@@ -232,13 +270,11 @@ function stepPlayer(state, player, input, dt) {
   const keyTurnSpeed = 2.0;
   if (input.turnLeft) player.yaw += keyTurnSpeed * dt;
   if (input.turnRight) player.yaw -= keyTurnSpeed * dt;
-
-  // Clamp vertical pitch
   player.pitch = Math.max(-1.15, Math.min(1.15, player.pitch));
 
   if (input.cameraJustToggled) {
     state.cameraMode = state.cameraMode === CAM_FIRST_PERSON ? CAM_OVER_SHOULDER : CAM_FIRST_PERSON;
-    setStatusMessage(state, state.cameraMode === CAM_FIRST_PERSON ? 'First-Person View' : 'Roblox Over-Shoulder View', 1.4);
+    setStatusMessage(state, state.cameraMode === CAM_FIRST_PERSON ? 'First-Person View' : 'Over-Shoulder View', 1.4);
   }
 
   if (input.flashlightJustToggled) {
@@ -250,15 +286,13 @@ function stepPlayer(state, player, input, dt) {
     }
   }
 
-  // Flashlight battery gentle drain/regen
   if (player.flashlightOn) {
-    player.battery = Math.max(0, player.battery - (state.powerOn ? 0.5 : 1.3) * dt);
+    player.battery = Math.max(0, player.battery - (state.powerOn ? 0.5 : 1.25) * dt);
     if (player.battery <= 0) player.flashlightOn = false;
   } else {
     player.battery = Math.min(100, player.battery + (state.powerOn ? 3.5 : 1.4) * dt);
   }
 
-  // Movement vector relative to yaw
   let moveF = 0;
   let moveR = 0;
   if (input.forward) moveF += 1;
@@ -268,14 +302,11 @@ function stepPlayer(state, player, input, dt) {
 
   const mag = Math.hypot(moveF, moveR);
   player.isMoving = mag > 0.01;
-
   const wantSprint = input.sprint && player.isMoving && player.stamina > 2;
   player.isSprinting = wantSprint;
-  if (wantSprint) {
-    player.stamina = Math.max(0, player.stamina - PLAYER_STAMINA_DRAIN * dt);
-  } else {
-    player.stamina = Math.min(PLAYER_MAX_STAMINA, player.stamina + PLAYER_STAMINA_REGEN * dt);
-  }
+  player.stamina = wantSprint
+    ? Math.max(0, player.stamina - PLAYER_STAMINA_DRAIN * dt)
+    : Math.min(PLAYER_MAX_STAMINA, player.stamina + PLAYER_STAMINA_REGEN * dt);
 
   const speed = wantSprint ? PLAYER_SPRINT_SPEED : PLAYER_WALK_SPEED;
   if (player.isMoving) {
@@ -288,21 +319,16 @@ function stepPlayer(state, player, input, dt) {
     player.vx = (fx * moveF + rx * moveR) * speed;
     player.vz = (fz * moveF + rz * moveR) * speed;
 
-    // Slide along X and Z independently against AABB walls/furniture
     const nextX = player.x + player.vx * dt;
-    if (!collidesWithWorld(nextX, player.z, PLAYER_RADIUS)) {
-      player.x = nextX;
-    }
+    if (!collidesWithWorld(nextX, player.z, PLAYER_RADIUS)) player.x = nextX;
     const nextZ = player.z + player.vz * dt;
-    if (!collidesWithWorld(player.x, nextZ, PLAYER_RADIUS)) {
-      player.z = nextZ;
-    }
+    if (!collidesWithWorld(player.x, nextZ, PLAYER_RADIUS)) player.z = nextZ;
 
     player.walkPhase += dt * (wantSprint ? 13.5 : 8.5);
     player.footstepAccum += dt * (wantSprint ? 2.5 : 1.55);
     if (player.footstepAccum >= 0.68) {
       player.footstepAccum = 0;
-      pushAudioEvent(state, AUDIO_FOOTSTEP, randRange(state.rng, -0.15, 0.15), wantSprint ? 0.55 : 0.34, randRange(state.rng, 0.88, 1.12));
+      pushAudioEvent(state, AUDIO_FOOTSTEP, randRange(state.rng, -0.15, 0.15), wantSprint ? 0.52 : 0.32, randRange(state.rng, 0.88, 1.12));
     }
   } else {
     player.vx = 0;
@@ -311,31 +337,36 @@ function stepPlayer(state, player, input, dt) {
   }
 
   player.roomName = findRoomName(player.x, player.z);
+  player.sanity = state.powerOn && player.flashlightOn
+    ? Math.min(100, player.sanity + 1.0 * dt)
+    : !state.powerOn
+      ? Math.max(0, player.sanity - 1.9 * dt)
+      : player.sanity;
 
-  // Subtle sanity recovery in lit rooms, drain in dark
-  if (state.powerOn && player.flashlightOn) {
-    player.sanity = Math.min(100, player.sanity + 1.1 * dt);
-  } else if (!state.powerOn) {
-    player.sanity = Math.max(0, player.sanity - 1.8 * dt);
-  }
-
-  // Entry point look/interact/peep
   const lookId = findLookedAtEntry(state, player);
   player.lookingAtEntryId = lookId;
 
   if (lookId >= 0) {
     const entry = state.entryPoints[lookId];
 
-    // Quick peephole/window check
+    // [O] Open / Check Door — falling for mimic plea triggers instant breach!
+    if (input.openDoorJustPressed && (entry.kind === ENTRY_DOOR || entry.kind === ENTRY_WINDOW || entry.kind === ENTRY_HATCH)) {
+      attemptOpenEntry(state, entry.id);
+      return;
+    }
+
+    // [Q] Peek Door / Window — reveals mimic visual/behavioral tell!
     if (input.peepJustPressed && (entry.kind === ENTRY_DOOR || entry.kind === ENTRY_WINDOW)) {
       player.peepingEntryId = entry.id;
       entry.lastCheckedTime = state.simTime;
       pushAudioEvent(state, AUDIO_PEEP, computeStereoPan(player, entry.x, entry.z), 0.6, 1.0);
       if (entry.peepMonsterVisible >= 0) {
-        const who = entry.peepMonsterVisible === MONSTER_CLOWN ? 'Something smiling' : 'Tall antlered figure';
-        setStatusMessage(state, `${who} right outside ${entry.label}!`, 2.0);
+        const def = MONSTER_DEFS[entry.peepMonsterVisible];
+        entry.mimicRevealTimer = 3.5;
+        entry.mimicTellText = def.tell;
+        setStatusMessage(state, `MIMIC SPOTTED: ${def.tell} — DO NOT OPEN!`, 3.4);
       } else {
-        setStatusMessage(state, `${entry.label}: dark outside... for now.`, 1.6);
+        setStatusMessage(state, `${entry.label}: only heavy rain outside... for now.`, 1.8);
       }
     }
 
@@ -364,17 +395,17 @@ function stepPlayer(state, player, input, dt) {
 }
 
 function chooseMonsterTargetEntry(state, monster) {
-  // Clown prefers windows/front door; Wendigo prefers unlatched/weakest doors & windows
   let bestId = 0;
   let bestWeight = -1;
-  for (let i = 0; i < 7; i++) { // 0..6 are breachable entries (7 is breaker)
+  for (let i = 0; i < 7; i++) {
     const e = state.entryPoints[i];
     if (e.breached) return i;
     const sec = getEntrySecurityScore(e);
     let w = (1.25 - sec) + randRange(state.rng, 0.1, 0.9);
-    if (monster.kind === MONSTER_CLOWN && e.kind === ENTRY_WINDOW) w += 0.45;
-    if (monster.kind === MONSTER_CLOWN && i === 0) w += 0.35;
-    if (monster.kind !== MONSTER_CLOWN && (e.kind === ENTRY_DOOR || e.kind === ENTRY_HATCH)) w += 0.35;
+    if (monster.kind === MONSTER_NEIGHBOR && e.kind === ENTRY_DOOR) w += 0.85;
+    if (monster.kind === MONSTER_CLOWN && e.kind === ENTRY_WINDOW) w += 0.65;
+    if (monster.kind === MONSTER_ANTLERED && (e.kind === ENTRY_DOOR || e.kind === ENTRY_HATCH)) w += 0.5;
+    if (monster.kind === MONSTER_EYELESS && (i === 0 || e.kind === ENTRY_WINDOW)) w += 0.45;
     if (w > bestWeight) {
       bestWeight = w;
       bestId = i;
@@ -397,22 +428,33 @@ function moveTowards(monster, tx, tz, speed, dt) {
 }
 
 function stepMonster(state, monster, dt) {
+  if (!monster.active) return;
+
   if (monster.scareOverrideTimer > 0) {
     monster.scareOverrideTimer = Math.max(0, monster.scareOverrideTimer - dt);
   }
 
-  // Aggression escalates smoothly across the night (faster if power is out!)
-  const powerBonus = state.powerOn ? 0 : 0.24;
-  monster.aggression = Math.min(1.0, 0.16 + state.nightProgress * 0.72 + powerBonus);
+  // Shadow Intruder flickers in and out of visibility
+  if (monster.kind === MONSTER_SHADOW) {
+    monster.flickerHidden = Math.sin(state.simTime * 19.3 + monster.x) > 0.62 && !state.photosensitiveMode;
+  } else {
+    monster.flickerHidden = false;
+  }
+
+  const nightBoost = (state.nightNumber - 1) * 0.12;
+  const powerBonus = state.powerOn ? 0 : 0.22;
+  monster.aggression = Math.min(1.0, 0.18 + nightBoost + state.nightProgress * 0.58 + powerBonus);
 
   const player = state.players[state.localPlayerId];
-  const baseSpeed = monster.kind === MONSTER_CLOWN ? 2.15 : 2.6;
-  const speed = baseSpeed + monster.aggression * 1.4;
+  const baseSpeed = monster.kind === MONSTER_ANTLERED ? 2.55 : monster.kind === MONSTER_SHADOW ? 2.85 : 2.1;
+  const speed = baseSpeed + monster.aggression * 1.35;
 
-  // Clear peep flag if not peeking
+  // Clear stale peep flag
   for (let i = 0; i < 7; i++) {
     if (state.entryPoints[i].peepMonsterVisible === monster.kind && monster.peekingAtEntryId !== i) {
       state.entryPoints[i].peepMonsterVisible = -1;
+      state.entryPoints[i].mimicPleaActive = false;
+      state.entryPoints[i].mimicPleaText = '';
     }
   }
 
@@ -429,7 +471,7 @@ function stepMonster(state, monster, dt) {
       if (monster.stateTimer <= 0) {
         monster.targetEntryId = chooseMonsterTargetEntry(state, monster);
         monster.aiState = MSTATE_APPROACHING;
-        monster.stateTimer = randRange(state.rng, 8, 14);
+        monster.stateTimer = randRange(state.rng, 7, 12);
       }
       break;
     }
@@ -438,47 +480,63 @@ function stepMonster(state, monster, dt) {
       const entry = state.entryPoints[monster.targetEntryId];
       if (!entry) {
         monster.aiState = MSTATE_STALKING;
-        monster.stateTimer = 4;
+        monster.stateTimer = 3.5;
         break;
       }
-      const reached = moveTowards(monster, entry.outsideX, entry.outsideZ, speed * 1.12, dt);
+      const reached = moveTowards(monster, entry.outsideX, entry.outsideZ, speed * 1.15, dt);
       if (reached) {
-        monster.aiState = MSTATE_PEEKING;
+        const def = MONSTER_DEFS[monster.kind];
+        const plea = def.pleas[monster.lurePleaIndex % def.pleas.length];
+        monster.lurePleaIndex++;
+        monster.aiState = MSTATE_LURING;
         monster.peekingAtEntryId = entry.id;
         entry.peepMonsterVisible = monster.kind;
-        monster.stateTimer = randRange(state.rng, 2.5, 4.5);
+        entry.mimicPleaActive = true;
+        entry.mimicPleaText = plea;
+        entry.mimicTellText = def.tell;
+        // Shorter patience on later nights
+        monster.stateTimer = Math.max(2.6, randRange(state.rng, 4.4, 6.8) - (state.nightNumber - 1) * 0.45);
         monster.yaw = Math.atan2(entry.x - monster.x, entry.z - monster.z);
+
         const pan = computeStereoPan(player, entry.x, entry.z);
-        pushAudioEvent(state, monster.kind === MONSTER_CLOWN ? AUDIO_KNOCK : AUDIO_SCRAPE, pan, 0.72, randRange(state.rng, 0.9, 1.1));
+        if (entry.id === 0 && (monster.kind === MONSTER_NEIGHBOR || nextRandom(state.rng) < 0.45)) {
+          pushAudioEvent(state, AUDIO_DOORBELL, pan, 0.85, 1.0);
+        } else {
+          pushAudioEvent(state, monster.kind === MONSTER_ANTLERED ? AUDIO_SCRAPE : AUDIO_KNOCK, pan, 0.78, randRange(state.rng, 0.9, 1.1));
+        }
+        setStatusMessage(state, `${entry.label}: "${plea}"`, 3.6);
       } else if (monster.stateTimer <= 0) {
         monster.aiState = MSTATE_STALKING;
-        monster.stateTimer = randRange(state.rng, 3.5, 6);
+        monster.stateTimer = randRange(state.rng, 3.0, 5.5);
       }
       break;
     }
 
-    case MSTATE_PEEKING: {
+    case MSTATE_LURING: {
       const entry = state.entryPoints[monster.targetEntryId];
       if (!entry) {
         monster.aiState = MSTATE_STALKING;
         break;
       }
-      entry.monsterPressure = Math.min(1, entry.monsterPressure + dt * 0.45);
+      entry.monsterPressure = Math.min(1, entry.monsterPressure + dt * 0.42);
       entry.peepMonsterVisible = monster.kind;
 
-      // If player is staring directly right back at them while secured, higher chance to retreat
-      if (player.lookingAtEntryId === entry.id && getEntrySecurityScore(entry) > 0.7 && nextRandom(state.rng) < dt * 0.5) {
-        monster.aiState = MSTATE_RETREATING;
-        monster.peekingAtEntryId = -1;
+      // If secured and player refused to open, higher chance to retreat
+      if (getEntrySecurityScore(entry) > 0.75 && monster.stateTimer < 1.2 && nextRandom(state.rng) < 0.45 * dt) {
+        state.tricksResisted++;
+        entry.mimicPleaActive = false;
+        entry.mimicPleaText = '';
         entry.peepMonsterVisible = -1;
+        monster.peekingAtEntryId = -1;
+        monster.aiState = MSTATE_RETREATING;
         monster.stateTimer = randRange(state.rng, 4.0, 7.0);
         break;
       }
 
       if (monster.stateTimer <= 0) {
         monster.aiState = MSTATE_ATTACKING;
-        monster.stateTimer = randRange(state.rng, 5.0, 9.0);
-        monster.attackCooldown = 0.6;
+        monster.stateTimer = randRange(state.rng, 4.5, 8.2);
+        monster.attackCooldown = 0.55;
       }
       break;
     }
@@ -489,57 +547,51 @@ function stepMonster(state, monster, dt) {
         monster.aiState = MSTATE_STALKING;
         break;
       }
-      entry.monsterPressure = Math.min(1, entry.monsterPressure + dt * 0.7);
+      entry.monsterPressure = Math.min(1, entry.monsterPressure + dt * 0.72);
       entry.peepMonsterVisible = monster.kind;
 
       if (monster.attackCooldown <= 0) {
         const pan = computeStereoPan(player, entry.x, entry.z);
         entry.rattleTimer = 0.55;
         const sec = getEntrySecurityScore(entry);
-        // Stronger damage when night is late or entry is unlocked/unboarded
-        const baseDmg = (11 + monster.aggression * 16) * (sec < 0.2 ? 1.55 : sec < 0.6 ? 1.1 : 0.72);
+        const baseDmg = (10 + monster.aggression * 15) * (sec < 0.2 ? 1.5 : sec < 0.6 ? 1.05 : 0.68);
         entry.integrity = Math.max(0, entry.integrity - baseDmg);
 
         if (entry.integrity < 60) entry.cracked = true;
-        if (entry.boards > 0 && entry.integrity < 55 && nextRandom(state.rng) < 0.5) {
-          entry.boards--;
-        }
+        if (entry.boards > 0 && entry.integrity < 55 && nextRandom(state.rng) < 0.45) entry.boards--;
 
-        if (entry.kind === ENTRY_WINDOW && entry.integrity < 50) {
-          pushAudioEvent(state, AUDIO_GLASS_CRACK, pan, 0.88, randRange(state.rng, 0.9, 1.1));
-        } else {
-          pushAudioEvent(state, AUDIO_KNOCK, pan, 0.92, randRange(state.rng, 0.75, 0.95));
-        }
+        pushAudioEvent(
+          state,
+          entry.kind === ENTRY_WINDOW && entry.integrity < 50 ? AUDIO_GLASS_CRACK : AUDIO_KNOCK,
+          pan,
+          0.92,
+          randRange(state.rng, 0.78, 0.96)
+        );
+        if (nextRandom(state.rng) < 0.3) state.clockStoppedTimer = Math.max(state.clockStoppedTimer, 1.5);
 
-        // Occasionally stop the clock during a fierce assault
-        if (nextRandom(state.rng) < 0.32) {
-          state.clockStoppedTimer = Math.max(state.clockStoppedTimer, 1.6);
-        }
-
-        setStatusMessage(state, `WARNING: Something is forcing the ${entry.label}!`, 2.2);
+        setStatusMessage(state, `WARNING: ${entry.label} is being forced!`, 2.2);
 
         if (entry.integrity <= 0) {
           entry.breached = true;
           state.phase = PHASE_LOSE;
           state.breachEntryId = entry.id;
           state.breachMonsterKind = monster.kind;
-          state.loseReason = `${monster.name} breached the ${entry.label}!`;
+          state.loseReason = `${monster.name} forced open the ${entry.label}!`;
           pushAudioEvent(state, AUDIO_BREACH, pan, 1.0, 1.0);
-          triggerScare(state, SCARE_BREACH_KILL, {
-            entryId: entry.id,
-            monsterKind: monster.kind,
-          });
+          triggerScare(state, SCARE_BREACH_KILL, { entryId: entry.id, monsterKind: monster.kind });
           return;
         }
 
-        monster.attackCooldown = Math.max(1.3, 3.0 - monster.aggression * 1.35);
+        monster.attackCooldown = Math.max(1.25, 3.0 - monster.aggression * 1.4);
       }
 
       if (monster.stateTimer <= 0) {
-        monster.aiState = MSTATE_RETREATING;
-        monster.peekingAtEntryId = -1;
+        entry.mimicPleaActive = false;
+        entry.mimicPleaText = '';
         entry.peepMonsterVisible = -1;
-        monster.stateTimer = randRange(state.rng, 4.5, 8.0);
+        monster.peekingAtEntryId = -1;
+        monster.aiState = MSTATE_RETREATING;
+        monster.stateTimer = randRange(state.rng, 4.0, 7.5);
       }
       break;
     }
@@ -550,7 +602,7 @@ function stepMonster(state, monster, dt) {
       moveTowards(monster, wp.x, wp.z, speed * 1.2, dt);
       if (monster.stateTimer <= 0) {
         monster.aiState = MSTATE_STALKING;
-        monster.stateTimer = randRange(state.rng, 5.0, 9.5);
+        monster.stateTimer = randRange(state.rng, 4.2, 8.2);
       }
       break;
     }
@@ -561,25 +613,27 @@ function stepMonster(state, monster, dt) {
 }
 
 export function stepSimulation(state, input, dt) {
-  // Always drain status timers & camera shake
   state.cameraShake = Math.max(0, state.cameraShake - dt * 1.85);
   if (state.statusMessageTimer > 0) {
     state.statusMessageTimer = Math.max(0, state.statusMessageTimer - dt);
     if (state.statusMessageTimer === 0) state.statusMessage = '';
   }
 
-  // Decay scare flash even on lose screen
-  if (state.phase === PHASE_LOSE || state.phase === PHASE_WIN) {
-    if (state.scareState.timer > 0) {
-      state.scareState.timer = Math.max(0, state.scareState.timer - dt);
-    }
+  if (state.phase === PHASE_LOSE || state.phase === PHASE_WIN || state.phase === PHASE_NIGHT_CLEAR) {
+    if (state.scareState.timer > 0) state.scareState.timer = Math.max(0, state.scareState.timer - dt);
     state.scareState.flashAlpha = Math.max(0, state.scareState.flashAlpha - dt * 1.2);
     return;
   }
 
   if (state.phase !== PHASE_PLAYING) {
-    // Gentle atmospheric camera sway on title screen
     state.simTime += dt;
+    // Periodic dramatic lightning on title screen
+    state.nextLightningTimer -= dt;
+    state.lightningFlash = Math.max(0, state.lightningFlash - dt * 3.4);
+    if (state.nextLightningTimer <= 0) {
+      state.nextLightningTimer = randRange(state.rng, 5.5, 11.0);
+      state.lightningFlash = state.photosensitiveMode ? 0.3 : 0.9;
+    }
     return;
   }
 
@@ -587,16 +641,21 @@ export function stepSimulation(state, input, dt) {
   state.tickCount++;
   state.nightProgress = Math.min(1, state.simTime / NIGHT_DURATION_SECONDS);
 
-  // Win at 6:00 AM!
+  // Dawn reached (6:00 AM) -> Night Survived or All 5 Nights Survived!
   if (state.nightProgress >= 1.0) {
-    state.phase = PHASE_WIN;
     state.powerOn = true;
-    setStatusMessage(state, '6:00 AM — Dawn has arrived. You survived!', 6.0);
     pushAudioEvent(state, AUDIO_WIN_DAWN, 0, 0.9, 1.0);
+    if (state.nightNumber >= state.maxStoryNights) {
+      state.phase = PHASE_WIN;
+      setStatusMessage(state, '6:00 AM — All 5 nights survived!', 6.0);
+    } else {
+      state.phase = PHASE_NIGHT_CLEAR;
+      setStatusMessage(state, `6:00 AM — Night ${state.nightNumber} survived.`, 6.0);
+    }
     return;
   }
 
-  // Decay entry point rattle/pressure
+  // Decay entry timers & compute house integrity
   let totalIntegrity = 0;
   let integrityCount = 0;
   let maxPressure = 0;
@@ -604,6 +663,7 @@ export function stepSimulation(state, input, dt) {
     const e = state.entryPoints[i];
     e.rattleTimer = Math.max(0, e.rattleTimer - dt);
     e.monsterPressure = Math.max(0, e.monsterPressure - dt * 0.14);
+    e.mimicRevealTimer = Math.max(0, e.mimicRevealTimer - dt);
     if (e.monsterPressure > maxPressure) maxPressure = e.monsterPressure;
     if (e.kind !== ENTRY_BREAKER) {
       totalIntegrity += e.integrity;
@@ -612,20 +672,42 @@ export function stepSimulation(state, input, dt) {
   }
   state.houseIntegrity = integrityCount > 0 ? totalIntegrity / integrityCount : 100;
 
-  // Power breaker occasional trip
+  // Breaker trip
   if (state.powerOn) {
-    state.breakerTripTimer -= dt * (1 + state.nightProgress * 0.55);
-    if (state.breakerTripTimer <= 0 && state.simTime > 18) {
+    state.breakerTripTimer -= dt * (1 + state.nightProgress * 0.45 + (state.nightNumber - 1) * 0.12);
+    if (state.breakerTripTimer <= 0 && state.simTime > 16) {
       state.powerOn = false;
       state.entryPoints[7].powerOn = false;
       state.lampBlackoutTimer = 0.9;
       state.clockStoppedTimer = 1.8;
-      setStatusMessage(state, 'BREAKER TRIPPED! Check Utility Room!', 3.8);
+      setStatusMessage(state, 'STORM SURGE: Breaker tripped in Utility Room!', 3.8);
       pushAudioEvent(state, AUDIO_BREAKER_TRIP, computeStereoPan(state.players[0], 7.25, -4.4), 0.95, 0.85);
     }
   }
 
-  // Lighting flicker & lightning
+  // Heavy storm lightning + rolling thunder delay
+  state.nextLightningTimer -= dt;
+  state.lightningFlash = Math.max(0, state.lightningFlash - dt * 3.5);
+  if (state.nextLightningTimer <= 0) {
+    const stormFreq = Math.max(0.45, 1.0 - state.stormIntensity * 0.45);
+    state.nextLightningTimer = randRange(state.rng, 7.5, 16.5) * stormFreq;
+    state.lightningFlash = state.photosensitiveMode ? 0.32 : 0.95;
+    state.pendingThunderDelay = randRange(state.rng, 0.25, 0.9);
+    // Lightning briefly reveals any mimic lurking outside windows/porch!
+    for (let i = 0; i < 7; i++) {
+      if (state.entryPoints[i].peepMonsterVisible >= 0) {
+        state.entryPoints[i].mimicRevealTimer = 2.0;
+      }
+    }
+  }
+  if (state.pendingThunderDelay > 0) {
+    state.pendingThunderDelay = Math.max(0, state.pendingThunderDelay - dt);
+    if (state.pendingThunderDelay === 0) {
+      pushAudioEvent(state, AUDIO_THUNDER, randRange(state.rng, -0.6, 0.6), 0.65 + state.stormIntensity * 0.25, randRange(state.rng, 0.85, 1.12));
+    }
+  }
+
+  // Lamp flicker
   state.lampBlackoutTimer = Math.max(0, state.lampBlackoutTimer - dt);
   if (state.lampBlackoutTimer > 0) {
     state.lampFlicker = 0.08;
@@ -637,44 +719,33 @@ export function stepSimulation(state, input, dt) {
     state.lampFlicker = baseFlicker * dip;
   }
 
-  state.nextLightningTimer -= dt;
-  state.lightningFlash = Math.max(0, state.lightningFlash - dt * 3.8);
-  if (state.nextLightningTimer <= 0) {
-    state.nextLightningTimer = randRange(state.rng, 14, 28);
-    state.lightningFlash = state.photosensitiveMode ? 0.35 : 0.9;
-    pushAudioEvent(state, AUDIO_CREAK, randRange(state.rng, -0.7, 0.7), 0.5, 0.75);
-  }
-
-  // Random ambient house creaks
+  // House creaks
   state.nextCreakTimer -= dt;
   if (state.nextCreakTimer <= 0) {
-    state.nextCreakTimer = randRange(state.rng, 6.5, 14.0);
-    pushAudioEvent(state, AUDIO_CREAK, randRange(state.rng, -0.9, 0.9), randRange(state.rng, 0.28, 0.55), randRange(state.rng, 0.75, 1.15));
+    state.nextCreakTimer = randRange(state.rng, 6.0, 13.0);
+    pushAudioEvent(state, AUDIO_CREAK, randRange(state.rng, -0.9, 0.9), randRange(state.rng, 0.25, 0.5), randRange(state.rng, 0.75, 1.15));
   }
 
-  // Clock tempo drift & stop timer
   state.clockStoppedTimer = Math.max(0, state.clockStoppedTimer - dt);
   state.threatLevel = Math.min(
     1,
-    0.15 + state.nightProgress * 0.45 + maxPressure * 0.35 + (state.powerOn ? 0 : 0.18)
+    0.18 + (state.nightNumber - 1) * 0.08 + state.nightProgress * 0.4 + maxPressure * 0.32 + (state.powerOn ? 0 : 0.16)
   );
   state.clockTempo = 1.0 + state.threatLevel * 0.75;
 
-  // Step all active players (multiplayer-ready loop)
   for (let i = 0; i < state.players.length; i++) {
     const p = state.players[i];
     if (!p.active) continue;
     if (i === state.localPlayerId) {
       stepPlayer(state, p, input, dt);
+      if (state.phase === PHASE_LOSE) return;
     }
   }
 
-  // Step monsters
   for (let i = 0; i < state.monsters.length; i++) {
     stepMonster(state, state.monsters[i], dt);
     if (state.phase === PHASE_LOSE) return;
   }
 
-  // Update unpredictable input-driven jump scare system
   updateScareSystem(state, input, dt);
 }

@@ -31,6 +31,9 @@ export const CAM_OVER_SHOULDER = 1;
 // Player physics
 export const PLAYER_RADIUS = 0.42;
 export const PLAYER_EYE_HEIGHT = 1.62;
+export const PLAYER_JUMP_VELOCITY = 6.2;
+export const PLAYER_GRAVITY = 18.0;
+export const CEILING_HATCH_RANGE = 2.45;
 export const PLAYER_WALK_SPEED = 4.6;
 export const PLAYER_SPRINT_SPEED = 7.4;
 export const PLAYER_MAX_STAMINA = 100;
@@ -175,6 +178,10 @@ export const AUDIO_CHORE_DONE = 22;
 export const AUDIO_PICKUP = 23;
 export const AUDIO_GUNSHOT = 24;
 export const AUDIO_GUN_EMPTY = 25;
+export const AUDIO_KEYPAD_BEEP = 26;
+export const AUDIO_KEYPAD_OK = 27;
+export const AUDIO_KEYPAD_ERR = 28;
+export const AUDIO_HATCH_CLATTER = 29;
 
 // Limits for flat arrays
 export const MAX_PLAYERS = 4;

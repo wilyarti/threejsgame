@@ -16,6 +16,9 @@ import {
   PLAYER_WALK_SPEED,
   PLAYER_SPRINT_SPEED,
   PLAYER_MAX_STAMINA,
+  PLAYER_JUMP_VELOCITY,
+  PLAYER_GRAVITY,
+  CEILING_HATCH_RANGE,
   PLAYER_STAMINA_DRAIN,
   PLAYER_STAMINA_REGEN,
   INTERACT_RANGE,
@@ -67,6 +70,10 @@ import {
   AUDIO_PICKUP,
   AUDIO_GUNSHOT,
   AUDIO_GUN_EMPTY,
+  AUDIO_KEYPAD_BEEP,
+  AUDIO_KEYPAD_OK,
+  AUDIO_KEYPAD_ERR,
+  AUDIO_HATCH_CLATTER,
 } from './constants.js';
 import {
   WALL_SEGMENTS,
@@ -86,6 +93,7 @@ import {
   getEntrySecurityScore,
   computeStereoPan,
   resetForNight,
+  getFurnitureHalfExtents,
 } from './state.js';
 import { updateScareSystem, triggerScare } from './scares.js';
 
@@ -259,8 +267,8 @@ function collidesPlayerWithWorld(state, x, z, r, ignoreFurnitureId = -1) {
   for (let i = 0; i < state.furniture.length; i++) {
     if (i === ignoreFurnitureId) continue;
     const f = state.furniture[i];
-    const hw = f.w * 0.5;
-    const hd = f.d * 0.5;
+    if (f.y > 0.45) continue; // elevated stacked piece sits atop its support
+    const { hw, hd } = getFurnitureHalfExtents(f);
     if (circleIntersectsAABB(x, z, r, f.x - hw, f.x + hw, f.z - hd, f.z + hd)) return true;
   }
 
@@ -301,11 +309,15 @@ function collidesFurnitureWithWorld(state, x, z, w, d, selfId) {
     }
   }
 
+  const self = state.furniture[selfId];
+  const selfY = self ? self.y : 0;
   for (let i = 0; i < state.furniture.length; i++) {
     if (i === selfId) continue;
     const other = state.furniture[i];
-    const ohw = other.w * 0.5;
-    const ohd = other.d * 0.5;
+    if (self && other.stackedOnId === selfId) continue;
+    if (Math.abs(other.y - selfY) > 0.35 && other.y > 0.35) continue;
+    if (selfY > 0.35 && other.y < 0.1) continue;
+    const { hw: ohw, hd: ohd } = getFurnitureHalfExtents(other);
     if (aabbIntersectsAABB(minX, minZ, maxX, maxZ, other.x - ohw, other.z - ohd, other.x + ohw, other.z + ohd)) {
       return true;
     }
@@ -325,7 +337,7 @@ export function updateFurnitureBarricades(state) {
     let bestDist = FURNITURE_BARRICADE_DIST;
     for (let eIdx = 0; eIdx < 7; eIdx++) {
       const e = state.entryPoints[eIdx];
-      if (e.breached) continue;
+      if (e.breached || !e.canFurnitureBarricade) continue;
       const dist = Math.hypot(f.x - e.x, f.z - e.z);
       if (dist <= bestDist) {
         bestDist = dist;
@@ -336,7 +348,8 @@ export function updateFurnitureBarricades(state) {
     if (bestEntryId >= 0) {
       const e = state.entryPoints[bestEntryId];
       e.furnitureBarricaded = true;
-      e.furnitureReinforce += f.mass;
+      // Stacked items add their full strength on top of the base item!
+      e.furnitureReinforce += (f.strength || f.mass);
     }
   }
 }
@@ -596,10 +609,150 @@ function getInteractDuration(entry) {
   return entry.locked ? 1.2 : 0.75;
 }
 
+
+export function submitKeypadCode(state, code) {
+  const clean = String(code || '').trim();
+  const frontDoor = state.entryPoints[0];
+  if (clean === state.frontDoorCode) {
+    frontDoor.locked = !frontDoor.locked;
+    state.keypadOpen = false;
+    state.keypadInput = '';
+    pushAudioEvent(state, AUDIO_KEYPAD_OK, 0, 0.85, 1.0);
+    setStatusMessage(
+      state,
+      frontDoor.locked ? 'Front Door LOCKED via keypad.' : 'Front Door UNLOCKED via keypad!',
+      2.6
+    );
+    return { ok: true, locked: frontDoor.locked };
+  }
+  state.keypadInput = '';
+  state.keypadErrorTimer = 0.85;
+  const player = state.players[state.localPlayerId];
+  player.sanity = Math.max(0, player.sanity - 8);
+  state.threatLevel = Math.min(1, state.threatLevel + 0.14);
+  pushAudioEvent(state, AUDIO_KEYPAD_ERR, 0, 0.9, 0.92);
+  pushNoisePing(state, frontDoor.x, frontDoor.z, 'attack');
+  setStatusMessage(state, 'WRONG KEYPAD CODE! Loud alarm echoed outside!', 2.6);
+  for (let i = 0; i < state.monsters.length; i++) {
+    const m = state.monsters[i];
+    if (m.active && m.aiState === MSTATE_STALKING) m.stateTimer = Math.min(m.stateTimer, 1.6);
+  }
+  return { ok: false, locked: frontDoor.locked };
+}
+
+export function rotateGrabbedFurniture(state, player, dir = 1) {
+  if (player.grabbedFurnitureId < 0) return false;
+  const f = state.furniture[player.grabbedFurnitureId];
+  if (!f) return false;
+  const prevRot = f.rotSteps;
+  f.rotSteps = (f.rotSteps + dir + 4) & 3;
+  const { hw, hd } = getFurnitureHalfExtents(f);
+  if (f.y < 0.1 && collidesFurnitureWithWorld(state, f.x, f.z, hw * 2, hd * 2, f.id)) {
+    f.rotSteps = prevRot;
+    setStatusMessage(state, `No room to rotate ${f.label} here.`, 1.4);
+    return false;
+  }
+  updateFurnitureBarricades(state);
+  pushAudioEvent(state, AUDIO_FURNITURE_DRAG, 0, 0.38, 1.15);
+  setStatusMessage(state, `Rotated ${f.label} (${f.rotSteps * 90}°)`, 1.2);
+  return true;
+}
+
+export function toggleStackGrabbedFurniture(state, player) {
+  if (player.grabbedFurnitureId < 0) return false;
+  const f = state.furniture[player.grabbedFurnitureId];
+  if (!f) return false;
+
+  // If already stacked, unstack back to floor beside player
+  if (f.stackedOnId >= 0) {
+    f.stackedOnId = -1;
+    f.y = 0;
+    updateFurnitureBarricades(state);
+    setStatusMessage(state, `Unstacked ${f.label} to floor.`, 1.5);
+    return true;
+  }
+
+  // Find nearest eligible supporting furniture within 1.8m
+  let best = null;
+  let bestDist = 1.9;
+  for (let i = 0; i < state.furniture.length; i++) {
+    if (i === f.id) continue;
+    const other = state.furniture[i];
+    if (other.grabbedBy >= 0) continue;
+    const nextY = other.y + other.h;
+    if (nextY + f.h > 2.65) continue; // keep under ceiling
+    const d = Math.hypot(other.x - f.x, other.z - f.z);
+    if (d < bestDist) {
+      bestDist = d;
+      best = other;
+    }
+  }
+  if (!best) {
+    setStatusMessage(state, 'Move closer to another piece of furniture to stack [T].', 1.8);
+    return false;
+  }
+  f.x = best.x;
+  f.z = best.z;
+  f.y = best.y + best.h;
+  f.stackedOnId = best.id;
+  f.grabbedBy = -1;
+  player.grabbedFurnitureId = -1;
+  updateFurnitureBarricades(state);
+  pushAudioEvent(state, AUDIO_BARRICADE, 0, 0.55, 1.1);
+  setStatusMessage(state, `Stacked ${f.label} onto ${best.label}!`, 2.2);
+  return true;
+}
+
+export function tryEngageCeilingBolt(state, player, boltIdx) {
+  const hatch = state.ceilingHatch;
+  if (!hatch || hatch.locked) return { ok: false, locked: Boolean(hatch && hatch.locked) };
+  const dist = Math.hypot(player.x - hatch.x, player.z - hatch.z);
+  if (dist > CEILING_HATCH_RANGE) {
+    setStatusMessage(state, 'Stand beneath the attic hatch in the Hallway.', 1.6);
+    return { ok: false, reason: 'too_far' };
+  }
+  if (player.grounded || player.y < 0.04) {
+    setStatusMessage(state, 'Jump [Space] to reach the ceiling hatch bolts!', 1.8);
+    return { ok: false, reason: 'not_airborne' };
+  }
+
+  const expected = hatch.sequence[hatch.step];
+  if (boltIdx === expected) {
+    hatch.boltStates[boltIdx] = true;
+    hatch.step++;
+    pushAudioEvent(state, AUDIO_LOCK, 0, 0.85, 1.18 + hatch.step * 0.12);
+    if (hatch.step >= hatch.sequence.length) {
+      hatch.locked = true;
+      pushAudioEvent(state, AUDIO_BARRICADE, 0, 0.9, 0.88);
+      setStatusMessage(state, 'Ceiling Attic Hatch LOCKED SECURE!', 3.0);
+      return { ok: true, locked: true };
+    }
+    setStatusMessage(state, `Bolt ${hatch.sequenceLabels[hatch.step - 1]} latched! (${hatch.step}/${hatch.sequence.length})`, 1.8);
+    return { ok: true, locked: false, step: hatch.step };
+  }
+
+  // Wrong bolt resets sequence with loud clatter!
+  hatch.step = 0;
+  hatch.boltStates[0] = false;
+  hatch.boltStates[1] = false;
+  hatch.boltStates[2] = false;
+  hatch.clatterTimer = 0.65;
+  player.sanity = Math.max(0, player.sanity - 5);
+  pushAudioEvent(state, AUDIO_HATCH_CLATTER, 0, 0.92, 0.9);
+  pushNoisePing(state, hatch.x, hatch.z, 'attack');
+  setStatusMessage(state, `Wrong bolt! Sequence reset (${hatch.noteText}).`, 2.4);
+  return { ok: false, reason: 'wrong_bolt', reset: true };
+}
+
 export function getInteractPrompt(entry, inv = null) {
   if (!entry) return '';
   if (entry.kind === ENTRY_BREAKER) {
     return entry.powerOn ? 'Breaker Online' : 'Hold [E] Restore Breaker';
+  }
+  if (entry.hasKeypad) {
+    return entry.locked
+      ? '[E] Front Door Keypad (LOCKED)'
+      : '[E] Front Door Keypad (UNLOCKED — Enter 4-Digit Code)';
   }
   const canBoard = !inv || (inv.hasHammer && inv.planks > 0 && inv.nails > 0);
   if (entry.kind === ENTRY_WINDOW) {
@@ -734,7 +887,7 @@ function completeEntryInteraction(state, player, entry) {
       entry.shuttersClosed = true;
       setStatusMessage(state, `${entry.label} shutters shut.`);
       pushAudioEvent(state, AUDIO_SHUTTER, pan, 0.85, 1.0);
-    } else if (entry.boards < entry.maxBoards) {
+    } else if (entry.canBoard && entry.boards < entry.maxBoards) {
       if (!canUseBoardSupplies(state)) {
         setStatusMessage(state, 'Need Hammer & Nails + Planks to board up!', 2.2);
         return;
@@ -761,7 +914,7 @@ function completeEntryInteraction(state, player, entry) {
       entry.locked = true;
       setStatusMessage(state, `${entry.label} locked.`);
       pushAudioEvent(state, AUDIO_LOCK, pan, 0.88, 1.0);
-    } else if (entry.boards < entry.maxBoards) {
+    } else if (entry.canBoard && entry.boards < entry.maxBoards) {
       if (!canUseBoardSupplies(state)) {
         setStatusMessage(state, 'Need Hammer & Nails + Planks to barricade!', 2.2);
         return;
@@ -789,6 +942,7 @@ function completeEntryInteraction(state, player, entry) {
 }
 
 function stepPlayer(state, player, input, dt) {
+  if (state.keypadOpen) return;
   const mouseSens = 0.0024;
   player.yaw -= input.mouseDeltaX * mouseSens;
   player.pitch -= input.mouseDeltaY * mouseSens;
@@ -841,14 +995,50 @@ function stepPlayer(state, player, input, dt) {
 
   const mag = Math.hypot(moveF, moveR);
   player.isMoving = mag > 0.01;
-  const dragging = player.grabbedFurnitureId >= 0;
-  const wantSprint = !dragging && input.sprint && player.isMoving && player.stamina > 2;
-  player.isSprinting = wantSprint;
-  player.stamina = wantSprint
-    ? Math.max(0, player.stamina - PLAYER_STAMINA_DRAIN * dt)
-    : Math.min(PLAYER_MAX_STAMINA, player.stamina + PLAYER_STAMINA_REGEN * dt);
+  // Jump physics (Space) for reaching the overhead Ceiling Attic Hatch
+  if (input.jumpJustPressed && player.grounded && !state.keypadOpen) {
+    player.vy = PLAYER_JUMP_VELOCITY;
+    player.grounded = false;
+    pushAudioEvent(state, AUDIO_FOOTSTEP, 0, 0.35, 1.35);
+  }
+  if (!player.grounded || player.y > 0) {
+    player.vy -= PLAYER_GRAVITY * dt;
+    player.y += player.vy * dt;
+    if (player.y <= 0) {
+      player.y = 0;
+      player.vy = 0;
+      player.grounded = true;
+    }
+  }
 
-  const speed = dragging ? PLAYER_WALK_SPEED * 0.68 : wantSprint ? PLAYER_SPRINT_SPEED : PLAYER_WALK_SPEED;
+  // Ceiling hatch bolt engagement while jumping
+  if (state.ceilingHatch && !state.ceilingHatch.locked && input.boltKeyJustPressed >= 0) {
+    tryEngageCeilingBolt(state, player, input.boltKeyJustPressed);
+  }
+
+  const dragging = player.grabbedFurnitureId >= 0;
+  const draggedFurn = dragging ? state.furniture[player.grabbedFurnitureId] : null;
+  const wantSprint = !dragging && !player.tired && input.sprint && player.isMoving && player.stamina > 4;
+  player.isSprinting = wantSprint;
+
+  if (dragging && player.isMoving) {
+    const drain = draggedFurn.weightClass === 'heavy' ? 24 : draggedFurn.weightClass === 'medium' ? 16 : 12;
+    player.stamina = Math.max(0, player.stamina - drain * dt);
+  } else if (wantSprint) {
+    player.stamina = Math.max(0, player.stamina - PLAYER_STAMINA_DRAIN * dt);
+  } else {
+    player.stamina = Math.min(PLAYER_MAX_STAMINA, player.stamina + PLAYER_STAMINA_REGEN * dt);
+  }
+
+  if (player.stamina < 18) player.tired = true;
+  else if (player.stamina > 35) player.tired = false;
+
+  const baseMoveSpeed = player.tired
+    ? PLAYER_WALK_SPEED * 0.62
+    : wantSprint
+      ? PLAYER_SPRINT_SPEED
+      : PLAYER_WALK_SPEED;
+  const speed = dragging ? baseMoveSpeed * (draggedFurn.moveSpeedMult || 0.58) : baseMoveSpeed;
   if (player.isMoving) {
     moveF /= mag;
     moveR /= mag;
@@ -885,6 +1075,9 @@ function stepPlayer(state, player, input, dt) {
   if (input.grabFurnitureJustPressed) {
     toggleGrabFurniture(state, player);
   }
+  if (input.rotateLeftJustPressed) rotateGrabbedFurniture(state, player, -1);
+  if (input.rotateRightJustPressed) rotateGrabbedFurniture(state, player, 1);
+  if (input.stackFurnitureJustPressed) toggleStackGrabbedFurniture(state, player);
 
   // Slide grabbed furniture smoothly ahead of player with wall/furniture AABB clamping
   player.dragAudioCooldown = Math.max(0, player.dragAudioCooldown - dt);
@@ -899,13 +1092,21 @@ function stepPlayer(state, player, input, dt) {
     const oldX = f.x;
     const oldZ = f.z;
 
+    const { hw: fhw, hd: fhd } = getFurnitureHalfExtents(f);
     const candX = f.x + (targetX - f.x) * lerp;
-    if (!collidesFurnitureWithWorld(state, candX, f.z, f.w, f.d, f.id)) {
+    if (!collidesFurnitureWithWorld(state, candX, f.z, fhw * 2, fhd * 2, f.id)) {
       f.x = candX;
     }
     const candZ = f.z + (targetZ - f.z) * lerp;
-    if (!collidesFurnitureWithWorld(state, f.x, candZ, f.w, f.d, f.id)) {
+    if (!collidesFurnitureWithWorld(state, f.x, candZ, fhw * 2, fhd * 2, f.id)) {
       f.z = candZ;
+    }
+    // Keep any furniture stacked on top moving with its support
+    for (let si = 0; si < state.furniture.length; si++) {
+      if (state.furniture[si].stackedOnId === f.id) {
+        state.furniture[si].x = f.x;
+        state.furniture[si].z = f.z;
+      }
     }
 
     const movedDist = Math.hypot(f.x - oldX, f.z - oldZ);
@@ -967,6 +1168,12 @@ function stepPlayer(state, player, input, dt) {
 
   if (lookId >= 0) {
     const entry = state.entryPoints[lookId];
+    if (entry.hasKeypad && input.interactJustPressed && !state.keypadOpen) {
+      state.keypadOpen = true;
+      state.keypadInput = '';
+      pushAudioEvent(state, AUDIO_KEYPAD_BEEP, 0, 0.45, 1.0);
+      return;
+    }
 
     if (state.phase !== PHASE_CHORES && input.openDoorJustPressed && (entry.kind === ENTRY_DOOR || entry.kind === ENTRY_WINDOW || entry.kind === ENTRY_HATCH)) {
       attemptOpenEntry(state, entry.id);
@@ -1174,10 +1381,35 @@ function stepMonster(state, monster, dt) {
         pushNoisePing(state, entry.x, entry.z, 'attack');
 
         if (entry.furnitureBarricaded) {
+          let shovedAny = false;
           for (let fi = 0; fi < state.furniture.length; fi++) {
-            if (state.furniture[fi].barricadingEntryId === entry.id) {
-              state.furniture[fi].shakeTimer = 0.55;
+            const f = state.furniture[fi];
+            if (f.barricadingEntryId === entry.id) {
+              f.shakeTimer = 0.55;
+              // Weaker/light furniture gets physically shoved inward away from the door/window!
+              const str = f.strength || f.mass;
+              const pushDist = str < 1.5 ? 0.95 : str < 2.5 ? 0.35 : 0.08;
+              if (pushDist > 0.2 && f.y < 0.1) {
+                const { hw: fhw, hd: fhd } = getFurnitureHalfExtents(f);
+                const px = f.x - entry.nx * pushDist;
+                const pz = f.z - entry.nz * pushDist;
+                if (!collidesFurnitureWithWorld(state, px, pz, fhw * 2, fhd * 2, f.id)) {
+                  f.x = px;
+                  f.z = pz;
+                  shovedAny = true;
+                  for (let si = 0; si < state.furniture.length; si++) {
+                    if (state.furniture[si].stackedOnId === f.id) {
+                      state.furniture[si].x = f.x;
+                      state.furniture[si].z = f.z;
+                    }
+                  }
+                }
+              }
             }
+          }
+          if (shovedAny) {
+            updateFurnitureBarricades(state);
+            setStatusMessage(state, `${entry.label}: Weak furniture got SHOVED back! Stack heavier pieces!`, 2.8);
           }
         }
 
@@ -1259,6 +1491,8 @@ function stepMonster(state, monster, dt) {
 
 export function stepSimulation(state, input, dt) {
   state.cameraShake = Math.max(0, state.cameraShake - dt * 1.85);
+  if (state.keypadErrorTimer > 0) state.keypadErrorTimer = Math.max(0, state.keypadErrorTimer - dt);
+  if (state.ceilingHatch && state.ceilingHatch.clatterTimer > 0) state.ceilingHatch.clatterTimer = Math.max(0, state.ceilingHatch.clatterTimer - dt);
   if (state.statusMessageTimer > 0) {
     state.statusMessageTimer = Math.max(0, state.statusMessageTimer - dt);
     if (state.statusMessageTimer === 0) state.statusMessage = '';

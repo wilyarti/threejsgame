@@ -964,3 +964,37 @@ export function buildChoreMarkers(scene, chores) {
   }
   return handles;
 }
+
+export function buildCeilingHatchMesh(scene, hatch) {
+  const group = new THREE.Group();
+  group.position.set(hatch.x, hatch.y, hatch.z);
+
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1e, roughness: 0.72 });
+  const panelMat = new THREE.MeshStandardMaterial({ color: 0x563c28, roughness: 0.78 });
+  const metalMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.85, roughness: 0.3 });
+
+  const frame = makeBox(hatch.w + 0.16, 0.14, hatch.d + 0.16, frameMat);
+  const panel = makeBox(hatch.w - 0.04, 0.08, hatch.d - 0.04, panelMat);
+  panel.position.y = -0.05;
+  group.add(frame, panel);
+
+  // Pull ring hanging slightly below attic door
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.022, 8, 16), metalMat);
+  ring.position.set(0, -0.22, hatch.d * 0.25);
+  ring.rotation.x = Math.PI * 0.5;
+  group.add(ring);
+
+  // 3 glowing lock bolts (L=0, C=1, R=2)
+  const bolts = [];
+  const xs = [-0.42, 0.0, 0.42];
+  for (let i = 0; i < 3; i++) {
+    const mat = new THREE.MeshBasicMaterial({ color: 0xc084fc });
+    const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 0.18), mat);
+    bolt.position.set(xs[i], -0.13, -0.15);
+    group.add(bolt);
+    bolts.push(bolt);
+  }
+
+  scene.add(group);
+  return { group, bolts };
+}

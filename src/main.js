@@ -13,6 +13,8 @@ import {
   PHASE_LOSE,
   ENTRY_BREAKER,
   ENTRY_HATCH,
+  CEILING_HATCH_RANGE,
+  AUDIO_KEYPAD_BEEP,
 } from './constants.js';
 import {
   createGameState,
@@ -21,6 +23,7 @@ import {
   getClockLabel,
   isEntrySecured,
   getActiveMimicCount,
+  pushAudioEvent,
 } from './state.js';
 import {
   stepSimulation,
@@ -28,6 +31,7 @@ import {
   startNextNight,
   skipChoresPhase,
   skipPrepPhase,
+  submitKeypadCode,
 } from './simulation.js';
 import { createRendererContext, renderScene } from './renderer.js';
 import { renderFloorPlanMinimap } from './minimap.js';
@@ -85,6 +89,10 @@ const btnMute = document.getElementById('btn-mute');
 const btnPhoto = document.getElementById('btn-photo');
 const btnCam = document.getElementById('btn-cam');
 const pointerHint = document.getElementById('pointer-hint');
+const tiredTag = document.getElementById('hud-tired');
+const keypadOverlay = document.getElementById('keypad-overlay');
+const keypadDisplay = document.getElementById('keypad-display');
+const btnKeypadClose = document.getElementById('btn-keypad-close');
 
 const state = createGameState(Date.now() >>> 0, 1);
 const input = createInputState();
@@ -108,8 +116,8 @@ function startGame(nightNumber = 1) {
   resetForNight(state, nightNumber);
   if (nightNumber === 1) {
     state.phase = PHASE_CHORES;
-    state.statusMessage = 'Finish Mum’s chores before bed. [Hold E]';
-    state.statusMessageTimer = 4.0;
+    state.statusMessage = `Mum’s note: Front door keypad is ${state.frontDoorCode}. Finish chores [Hold E].`;
+    state.statusMessageTimer = 9.0;
   } else {
     state.phase = PHASE_PREP;
     state.prepActive = true;
@@ -152,6 +160,51 @@ function togglePhotosensitive() {
 function toggleCamera() {
   input.cameraJustToggled = true;
 }
+
+
+function handleKeypadDigit(key) {
+  if (!state.keypadOpen) return;
+  if (key === 'CLR') {
+    state.keypadInput = '';
+    pushAudioEvent(state, AUDIO_KEYPAD_BEEP, 0, 0.35, 0.85);
+    return;
+  }
+  if (key === 'OK') {
+    submitKeypadCode(state, state.keypadInput);
+    return;
+  }
+  if (/^[0-9]$/.test(key) && state.keypadInput.length < 4) {
+    state.keypadInput += key;
+    pushAudioEvent(state, AUDIO_KEYPAD_BEEP, 0, 0.4, 0.95 + state.keypadInput.length * 0.06);
+    if (state.keypadInput.length === 4) {
+      submitKeypadCode(state, state.keypadInput);
+    }
+  }
+}
+
+keypadOverlay.querySelectorAll('button[data-key]').forEach((btn) => {
+  btn.addEventListener('click', () => handleKeypadDigit(btn.dataset.key));
+});
+btnKeypadClose.addEventListener('click', () => {
+  state.keypadOpen = false;
+  state.keypadInput = '';
+});
+window.addEventListener('keydown', (e) => {
+  if (!state.keypadOpen) return;
+  if (e.key >= '0' && e.key <= '9') {
+    e.preventDefault();
+    handleKeypadDigit(e.key);
+  } else if (e.key === 'Backspace') {
+    e.preventDefault();
+    state.keypadInput = state.keypadInput.slice(0, -1);
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    submitKeypadCode(state, state.keypadInput);
+  } else if (e.key === 'Escape') {
+    state.keypadOpen = false;
+    state.keypadInput = '';
+  }
+});
 
 btnStart.addEventListener('click', () => startGame(1));
 btnNextNight.addEventListener('click', advanceNight);
@@ -227,6 +280,15 @@ function updateHUD() {
 
   batteryBar.style.width = `${Math.round(player.battery)}%`;
   staminaBar.style.width = `${Math.round(player.stamina)}%`;
+  if (tiredTag) tiredTag.classList.toggle('hidden', !player.tired);
+
+  keypadOverlay.classList.toggle('hidden', !state.keypadOpen);
+  if (state.keypadOpen) {
+    if (document.pointerLockElement) document.exitPointerLock();
+    const padded = (state.keypadInput + '____').slice(0, 4).split('').join(' ');
+    keypadDisplay.textContent = padded;
+    keypadDisplay.classList.toggle('error', state.keypadErrorTimer > 0);
+  }
   sanityBar.style.width = `${Math.round(player.sanity)}%`;
   threatBar.style.width = `${Math.round(state.threatLevel * 100)}%`;
 
@@ -237,7 +299,7 @@ function updateHUD() {
   if (state.phase === PHASE_CHORES) {
     choresPanel.classList.remove('hidden');
     choresList.innerHTML = state.chores
-      .map((c) => `<li class="${c.completed ? 'done' : ''}">${c.completed ? '✓' : '○'} ${c.label} <span style="opacity:.6">(${c.room})</span></li>`)
+      .map((c) => `<li class="${c.completed ? 'done' : ''}">${c.completed ? '✓' : '○'} ${c.label}${c.key === 'delivery' && c.completed ? ` — Code: ${state.frontDoorCode}` : ''} <span style="opacity:.6">(${c.room})</span></li>`)
       .join('');
   } else {
     choresPanel.classList.add('hidden');
@@ -273,10 +335,12 @@ function updateHUD() {
   const lookChoreId = player.lookingAtChoreId;
   const lookPickupId = player.lookingAtPickupId;
 
+  const ch = state.ceilingHatch;
+  const nearHatch = ch && !ch.locked && Math.hypot(player.x - ch.x, player.z - ch.z) < CEILING_HATCH_RANGE && player.pitch > 0.35;
   if (isInWorld && grabbedId >= 0) {
     const f = state.furniture[grabbedId];
     pleaText.classList.add('hidden');
-    interactText.textContent = `[G] Drop ${f.label} — slide against a door or window to barricade`;
+    interactText.textContent = `[G] Drop ${f.label} (${f.weightClass}) • [Z]/[C] Rotate • [T] Stack`;
     interactFill.style.width = '0%';
     interactPrompt.classList.remove('hidden');
   } else if (isInWorld && lookChoreId >= 0) {
@@ -309,6 +373,11 @@ function updateHUD() {
     const furnHint = lookFurnId >= 0 ? ` • [G] Grab ${state.furniture[lookFurnId].label}` : '';
     interactText.textContent = getInteractPrompt(e, inv) + extra + furnHint;
     interactFill.style.width = `${Math.round(player.interactHoldProgress * 100)}%`;
+    interactPrompt.classList.remove('hidden');
+  } else if (isInWorld && nearHatch) {
+    pleaText.classList.add('hidden');
+    interactText.textContent = `Attic Hatch [${ch.noteText}] — Jump [Space] + [1] L • [2] C • [3] R (${ch.step}/3)`;
+    interactFill.style.width = `${Math.round((ch.step / 3) * 100)}%`;
     interactPrompt.classList.remove('hidden');
   } else if (isInWorld && lookFurnId >= 0) {
     const f = state.furniture[lookFurnId];

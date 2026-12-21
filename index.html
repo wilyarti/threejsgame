@@ -32,13 +32,13 @@
           <div><kbd>Mouse</kbd> Look (or drag)</div>
           <div><kbd>Shift</kbd> Sprint</div>
           <div><kbd>E</kbd> / Click: Interact &amp; Pickup</div>
-          <div><kbd>G</kbd> Grab / Move Furniture</div>
+          <div><kbd>G</kbd> Grab • <kbd>Z</kbd>/<kbd>C</kbd> Rotate • <kbd>T</kbd> Stack</div>
           <div><kbd>X</kbd> / <kbd>RMB</kbd> Fire Gun</div>
           <div><kbd>Q</kbd> Peek for Mimic Tells</div>
           <div><kbd>O</kbd> Open Door (Risky!)</div>
           <div><kbd>F</kbd> Flashlight</div>
           <div><kbd>Tab</kbd> Toggle Floor Plan</div>
-          <div><kbd>Space</kbd> Skip Chores / Prep</div>
+          <div><kbd>Space</kbd> Jump • <kbd>1/2/3</kbd> Attic Bolts</div>
           <div><kbd>V</kbd> Camera View</div>
         </div>
         <button id="btn-start" class="btn-primary">PLAY NIGHT 1</button>
@@ -74,7 +74,7 @@
       <div id="chores-panel" class="chores-panel hidden">
         <div class="chores-head">
           <span>MUM'S CHORES</span>
-          <button id="btn-skip-chores" class="btn-skip-prep" type="button">Skip [Space]</button>
+          <button id="btn-skip-chores" class="btn-skip-prep" type="button">Skip [Shift+Space]</button>
         </div>
         <ul id="chores-list" class="chores-list"></ul>
       </div>
@@ -92,7 +92,7 @@
       <!-- 60s Lockdown Countdown Banner (PHASE_PREP) -->
       <div id="prep-banner" class="prep-banner hidden">
         <span id="prep-text">LOCKDOWN — Storm hits in 1:00</span>
-        <button id="btn-skip-prep" class="btn-skip-prep" type="button">Skip [Space]</button>
+        <button id="btn-skip-prep" class="btn-skip-prep" type="button">Skip [Shift+Space]</button>
       </div>
 
       <div class="hud-top-right">
@@ -132,7 +132,7 @@
           <div class="track"><div id="bar-battery" class="fill fill-battery"></div></div>
         </div>
         <div class="meter">
-          <span>Stamina</span>
+          <span>Stamina <small id="hud-tired" class="tired-tag hidden">TIRED</small></span>
           <div class="track"><div id="bar-stamina" class="fill fill-stamina"></div></div>
         </div>
         <div class="meter">
@@ -143,6 +143,29 @@
           <span>Threat</span>
           <div class="track"><div id="bar-threat" class="fill fill-threat"></div></div>
         </div>
+      </div>
+    </div>
+
+    <!-- Diegetic 4-Digit Front Door Keypad Overlay -->
+    <div id="keypad-overlay" class="overlay hidden">
+      <div class="keypad-card">
+        <div class="keypad-title">FRONT DOOR KEYPAD</div>
+        <div id="keypad-display" class="keypad-display">_ _ _ _</div>
+        <div class="keypad-grid">
+          <button type="button" data-key="1">1</button>
+          <button type="button" data-key="2">2</button>
+          <button type="button" data-key="3">3</button>
+          <button type="button" data-key="4">4</button>
+          <button type="button" data-key="5">5</button>
+          <button type="button" data-key="6">6</button>
+          <button type="button" data-key="7">7</button>
+          <button type="button" data-key="8">8</button>
+          <button type="button" data-key="9">9</button>
+          <button type="button" data-key="CLR" class="kp-util">CLR</button>
+          <button type="button" data-key="0">0</button>
+          <button type="button" data-key="OK" class="kp-ok">OK</button>
+        </div>
+        <button id="btn-keypad-close" class="btn-skip-prep" type="button" style="width:100%;margin-top:10px;">Close [Esc]</button>
       </div>
     </div>
 

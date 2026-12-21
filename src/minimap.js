@@ -96,13 +96,17 @@ export function renderFloorPlanMinimap(canvas, state) {
     ctx.fillRect(mx(f.x - f.w * 0.5), my(f.z - f.d * 0.5), f.w * scale, f.d * scale);
   }
 
-  // Live moveable furniture blocks
-  for (let i = 0; i < state.furniture.length; i++) {
-    const f = state.furniture[i];
-    const fx = mx(f.x - f.w * 0.5);
-    const fy = my(f.z - f.d * 0.5);
-    const fw = Math.max(4, f.w * scale);
-    const fd = Math.max(4, f.d * scale);
+  // Live moveable furniture blocks (rotated & stacked!)
+  const orderedFurn = state.furniture.slice().sort((a, b) => a.y - b.y);
+  for (let i = 0; i < orderedFurn.length; i++) {
+    const f = orderedFurn[i];
+    const rotated = (f.rotSteps & 1) === 1;
+    const effW = rotated ? f.d : f.w;
+    const effD = rotated ? f.w : f.d;
+    const fx = mx(f.x - effW * 0.5);
+    const fy = my(f.z - effD * 0.5);
+    const fw = Math.max(4, effW * scale);
+    const fd = Math.max(4, effD * scale);
     if (f.grabbedBy >= 0) {
       ctx.fillStyle = '#ffd166';
       ctx.strokeStyle = '#ffffff';
@@ -110,12 +114,29 @@ export function renderFloorPlanMinimap(canvas, state) {
       ctx.fillStyle = '#38bdf8';
       ctx.strokeStyle = '#bae6fd';
     } else {
-      ctx.fillStyle = '#b08968';
-      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      ctx.fillStyle = f.y > 0.1 ? '#d4a373' : '#b08968';
+      ctx.strokeStyle = f.y > 0.1 ? '#fde68a' : 'rgba(255,255,255,0.35)';
     }
-    ctx.lineWidth = 1;
+    ctx.lineWidth = f.y > 0.1 ? 1.8 : 1;
     ctx.fillRect(fx, fy, fw, fd);
     ctx.strokeRect(fx, fy, fw, fd);
+  }
+
+  // Ceiling Attic Hatch marker overhead in Hallway
+  if (state.ceilingHatch) {
+    const ch = state.ceilingHatch;
+    const chx = mx(ch.x);
+    const chy = my(ch.z);
+    ctx.fillStyle = ch.locked ? '#34c759' : '#c084fc';
+    ctx.strokeStyle = '#090d14';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(chx, chy - 5);
+    ctx.lineTo(chx + 5, chy + 4);
+    ctx.lineTo(chx - 5, chy + 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
 
   // Walls

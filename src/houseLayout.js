@@ -84,14 +84,14 @@ export const STATIC_FURNITURE = [
 
 // 8 moveable furniture pieces promoted into live flat state (`state.furniture[]`)
 export const MOVEABLE_FURNITURE_DEFS = [
-  { id: 'sofa', label: 'Living Sofa', kind: 'sofa', x: -5.0, z: 1.0, w: 2.2, d: 0.92, h: 0.92, mass: 3.0, color: 0x613230 },
-  { id: 'armchair', label: 'Armchair', kind: 'armchair', x: -3.0, z: 4.7, w: 0.95, d: 0.92, h: 0.9, mass: 1.6, color: 0x4b4338 },
-  { id: 'coffee_table', label: 'Coffee Table', kind: 'table', x: -5.0, z: 2.85, w: 1.45, d: 0.78, h: 0.48, mass: 1.4, color: 0x563925 },
-  { id: 'bookshelf', label: 'Bookshelf', kind: 'bookshelf', x: -2.58, z: 0.3, w: 1.15, d: 0.5, h: 1.95, mass: 2.8, color: 0x462d1c },
-  { id: 'kitchen_table', label: 'Kitchen Table', kind: 'table', x: -4.6, z: -3.2, w: 1.38, d: 0.98, h: 0.78, mass: 2.0, color: 0x6e4c30 },
-  { id: 'cabinet_u', label: 'Steel Cabinet', kind: 'cabinet', x: 6.45, z: -1.65, w: 0.9, d: 0.55, h: 1.55, mass: 2.5, color: 0x4b535e },
-  { id: 'dresser', label: 'Wood Dresser', kind: 'dresser', x: 3.0, z: 5.25, w: 1.35, d: 0.62, h: 1.05, mass: 2.2, color: 0x5a3a26 },
-  { id: 'console_hall', label: 'Hall Console', kind: 'console', x: -1.35, z: -2.2, w: 0.92, d: 0.48, h: 0.85, mass: 1.8, color: 0x4e3524 },
+  { id: 'sofa', label: 'Living Sofa', kind: 'sofa', x: -5.0, z: 1.0, w: 2.2, d: 0.92, h: 0.92, mass: 3.0, weightClass: 'heavy', moveSpeedMult: 0.50, strength: 3.2, color: 0x613230 },
+  { id: 'armchair', label: 'Armchair', kind: 'armchair', x: -3.0, z: 4.7, w: 0.95, d: 0.92, h: 0.9, mass: 1.4, weightClass: 'light', moveSpeedMult: 0.58, strength: 1.1, color: 0x4b4338 },
+  { id: 'coffee_table', label: 'Coffee Table', kind: 'table', x: -5.0, z: 2.85, w: 1.45, d: 0.78, h: 0.48, mass: 1.2, weightClass: 'light', moveSpeedMult: 0.60, strength: 0.9, color: 0x563925 },
+  { id: 'bookshelf', label: 'Bookshelf', kind: 'bookshelf', x: -2.58, z: 0.3, w: 1.15, d: 0.5, h: 1.95, mass: 2.8, weightClass: 'heavy', moveSpeedMult: 0.48, strength: 3.0, color: 0x462d1c },
+  { id: 'kitchen_table', label: 'Kitchen Table', kind: 'table', x: -4.6, z: -3.2, w: 1.38, d: 0.98, h: 0.78, mass: 2.0, weightClass: 'medium', moveSpeedMult: 0.62, strength: 1.9, color: 0x6e4c30 },
+  { id: 'cabinet_u', label: 'Steel Cabinet', kind: 'cabinet', x: 6.45, z: -1.65, w: 0.9, d: 0.55, h: 1.55, mass: 2.6, weightClass: 'heavy', moveSpeedMult: 0.52, strength: 2.8, color: 0x4b535e },
+  { id: 'dresser', label: 'Wood Dresser', kind: 'dresser', x: 3.0, z: 5.25, w: 1.35, d: 0.62, h: 1.05, mass: 2.2, weightClass: 'medium', moveSpeedMult: 0.58, strength: 2.1, color: 0x5a3a26 },
+  { id: 'console_hall', label: 'Hall Console', kind: 'console', x: -1.35, z: -2.2, w: 0.92, d: 0.48, h: 0.85, mass: 1.3, weightClass: 'light', moveSpeedMult: 0.56, strength: 1.0, color: 0x4e3524 },
 ];
 
 export const FURNITURE = STATIC_FURNITURE;
@@ -109,7 +109,7 @@ export const LAMP_DEF = [
 // Note: basement_hatch is accessed from the Utility Room inside, so monsters targeting it
 // prowl/scrape outside the East Utility wall (9.45, -2.6) rather than walking inside!
 export const ENTRY_POINT_DEFS = [
-  { id: 0, key: 'front_door', label: 'Front Door', room: 'Hallway', kind: ENTRY_DOOR, x: 0.0, y: 1.2, z: 5.95, nx: 0, nz: 1, outsideX: 0.0, outsideZ: 8.85, maxBoards: 2, width: 1.8 },
+  { id: 0, key: 'front_door', label: 'Front Door', room: 'Hallway', kind: ENTRY_DOOR, x: 0.0, y: 1.2, z: 5.95, nx: 0, nz: 1, outsideX: 0.0, outsideZ: 8.85, maxBoards: 0, canBoard: false, canFurnitureBarricade: false, hasKeypad: true, width: 1.8 },
   { id: 1, key: 'back_door', label: 'Back Door', room: 'Hallway', kind: ENTRY_DOOR, x: 0.0, y: 1.2, z: -5.95, nx: 0, nz: -1, outsideX: 0.0, outsideZ: -8.95, maxBoards: 2, width: 1.8 },
   { id: 2, key: 'living_window', label: 'Living Room Window', room: 'Living Room', kind: ENTRY_WINDOW, x: -7.45, y: 1.7, z: 3.0, nx: -1, nz: 0, outsideX: -9.45, outsideZ: 3.0, maxBoards: 2, width: 1.8 },
   { id: 3, key: 'kitchen_window', label: 'Kitchen Window', room: 'Kitchen', kind: ENTRY_WINDOW, x: -7.45, y: 1.7, z: -3.2, nx: -1, nz: 0, outsideX: -9.45, outsideZ: -3.2, maxBoards: 2, width: 1.8 },
@@ -175,3 +175,5 @@ export function findRoomName(x, z) {
   }
   return 'Front Porch';
 }
+
+export const CEILING_HATCH_DEF = { x: 0.0, y: 3.28, z: -1.6, w: 1.35, d: 1.35, room: 'Hallway' };

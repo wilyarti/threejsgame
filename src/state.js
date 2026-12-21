@@ -27,6 +27,7 @@ import {
   MOVEABLE_FURNITURE_DEFS,
   CHORE_DEFS,
   PICKUP_DEFS,
+  CEILING_HATCH_DEF,
 } from './houseLayout.js';
 import { nextRandom } from './rng.js';
 
@@ -36,12 +37,15 @@ export function createPlayerEntity(id, x = 0, z = 3.0) {
     active: id === 0,
     x,
     y: 0,
+    vy: 0,
+    grounded: true,
     z,
     vx: 0,
     vz: 0,
     yaw: 0, // forward = (-sin(yaw), -cos(yaw)) -> faces north down hallway
     pitch: -0.04,
     stamina: PLAYER_MAX_STAMINA,
+    tired: false,
     isSprinting: false,
     isMoving: false,
     walkPhase: 0,
@@ -78,7 +82,12 @@ export function createInputState() {
     peepJustPressed: false,
     openDoorJustPressed: false,
     grabFurnitureJustPressed: false, // 'G' — grab/drop moveable furniture
-    skipPrepJustPressed: false,      // 'Space' — skip chores/prep phase early
+    jumpJustPressed: false,          // 'Space' — jump (for ceiling hatch)
+    skipPrepJustPressed: false,      // 'Shift+Space' / HUD button — skip chores/prep
+    rotateLeftJustPressed: false,    // 'Z' — rotate grabbed furniture -90 deg
+    rotateRightJustPressed: false,   // 'C' — rotate grabbed furniture +90 deg
+    stackFurnitureJustPressed: false,// 'T' — stack/unstack grabbed furniture
+    boltKeyJustPressed: -1,          // 0='1'(L), 1='2'(C), 2='3'(R) ceiling hatch bolts
     fireGunJustPressed: false,       // 'X' or Right-Click — fire home-defense gun
     turnLeft: false,
     turnRight: false,
@@ -97,13 +106,19 @@ export function createFurnitureState(def, index) {
     label: def.label,
     kind: def.kind,
     x: def.x,
+    y: 0,
     z: def.z,
     w: def.w,
     d: def.d,
     h: def.h,
+    rotSteps: 0, // 0, 1, 2, 3 (multiples of 90 deg)
     mass: def.mass,
+    weightClass: def.weightClass || 'medium',
+    moveSpeedMult: def.moveSpeedMult || 0.6,
+    strength: def.strength || def.mass,
     color: def.color,
     grabbedBy: -1,
+    stackedOnId: -1,
     barricadingEntryId: -1,
     shakeTimer: 0,
   };
@@ -166,6 +181,9 @@ export function createEntryPointState(def) {
     outsideX: def.outsideX,
     outsideZ: def.outsideZ,
     maxBoards: def.maxBoards,
+    canBoard: def.canBoard !== undefined ? def.canBoard : def.maxBoards > 0,
+    canFurnitureBarricade: def.canFurnitureBarricade !== undefined ? def.canFurnitureBarricade : true,
+    hasKeypad: Boolean(def.hasKeypad),
     // Security state
     locked: def.kind === ENTRY_BREAKER,
     shuttersClosed: false,
@@ -306,6 +324,37 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
       text: '',
     },
 
+    // Randomized 4-digit Front Door Keypad code (memorize during PHASE_CHORES!)
+    frontDoorCode: String(1000 + Math.floor(nextRandom(rng) * 9000)),
+    keypadOpen: false,
+    keypadInput: '',
+    keypadErrorTimer: 0,
+
+    // Overhead Ceiling Latch / Attic Hatch (jump + lock bolts in exact order!)
+    ceilingHatch: (() => {
+      const labels = ['L', 'C', 'R'];
+      const seq = [0, 1, 2];
+      // Fisher-Yates shuffle using seeded rng
+      for (let i = seq.length - 1; i > 0; i--) {
+        const j = Math.floor(nextRandom(rng) * (i + 1));
+        const t = seq[i]; seq[i] = seq[j]; seq[j] = t;
+      }
+      return {
+        x: CEILING_HATCH_DEF.x,
+        y: CEILING_HATCH_DEF.y,
+        z: CEILING_HATCH_DEF.z,
+        w: CEILING_HATCH_DEF.w,
+        d: CEILING_HATCH_DEF.d,
+        sequence: seq, // e.g. [0, 2, 1] -> L -> R -> C
+        sequenceLabels: seq.map((idx) => labels[idx]),
+        step: 0,
+        boltStates: [false, false, false],
+        locked: false,
+        clatterTimer: 0,
+        noteText: seq.map((idx) => labels[idx]).join(' → '),
+      };
+    })(),
+
     // Prep / planning / scavenge phase before storm hits (3:00 AM -> 3:14 AM)
     prepActive: true,
     prepDuration,
@@ -423,6 +472,7 @@ export function getActiveMimicCount(state) {
 export function isEntrySecured(entry) {
   if (entry.kind === ENTRY_BREAKER) return entry.powerOn;
   if (entry.kind === 1) return (entry.shuttersClosed && entry.boards > 0) || entry.furnitureBarricaded;
+  if (entry.hasKeypad || !entry.canBoard) return entry.locked;
   return (entry.locked && entry.boards > 0) || entry.furnitureBarricaded;
 }
 
@@ -468,4 +518,12 @@ export function computeStereoPan(player, worldX, worldZ) {
   const rightZ = -Math.sin(player.yaw);
   const dot = (dx * rightX + dz * rightZ) / dist;
   return Math.max(-1, Math.min(1, dot));
+}
+
+export function getFurnitureHalfExtents(f) {
+  const rotated = (f.rotSteps & 1) === 1;
+  return {
+    hw: (rotated ? f.d : f.w) * 0.5,
+    hd: (rotated ? f.w : f.d) * 0.5,
+  };
 }

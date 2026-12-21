@@ -589,3 +589,82 @@ kbd {
 }
 
 .dot-pick { background: #facc15; }
+
+/* Front Door 4-Digit Keypad Overlay */
+.keypad-card {
+  width: 268px;
+  background: rgba(14, 18, 26, 0.96);
+  border: 2px solid rgba(130, 175, 220, 0.45);
+  border-radius: 12px;
+  padding: 18px;
+  text-align: center;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.85);
+}
+
+.keypad-title {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: #93c5fd;
+  margin-bottom: 10px;
+}
+
+.keypad-display {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  background: #05080f;
+  color: #34d399;
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  border-radius: 8px;
+  padding: 10px 8px;
+  margin-bottom: 12px;
+}
+
+.keypad-display.error {
+  color: #ff4d4d;
+  border-color: #ff4d4d;
+}
+
+.keypad-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.keypad-grid button {
+  padding: 12px 0;
+  font-size: 17px;
+  font-weight: 800;
+  color: #f3f6fb;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.keypad-grid button:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.keypad-grid button.kp-ok {
+  background: rgba(52, 199, 89, 0.28);
+  border-color: rgba(52, 199, 89, 0.65);
+  color: #86efac;
+}
+
+.keypad-grid button.kp-util {
+  background: rgba(255, 159, 10, 0.22);
+  border-color: rgba(255, 159, 10, 0.55);
+  color: #fcd34d;
+  font-size: 13px;
+}
+
+.tired-tag {
+  font-size: 9px;
+  font-weight: 800;
+  color: #ff6b6b;
+  letter-spacing: 0.08em;
+  margin-left: 3px;
+}

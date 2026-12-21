@@ -16,9 +16,18 @@ export function bindInputListeners(canvas, input, callbacks = {}) {
     }
     if (code === 'Space') {
       e.preventDefault();
-      if (!e.repeat) input.skipPrepJustPressed = true;
+      if (!e.repeat) {
+        if (e.shiftKey) input.skipPrepJustPressed = true;
+        else input.jumpJustPressed = true;
+      }
       return;
     }
+    if (code === 'KeyZ' && !e.repeat) input.rotateLeftJustPressed = true;
+    if (code === 'KeyC' && !e.repeat) input.rotateRightJustPressed = true;
+    if (code === 'KeyT' && !e.repeat) input.stackFurnitureJustPressed = true;
+    if (code === 'Digit1' && !e.repeat) input.boltKeyJustPressed = 0;
+    if (code === 'Digit2' && !e.repeat) input.boltKeyJustPressed = 1;
+    if (code === 'Digit3' && !e.repeat) input.boltKeyJustPressed = 2;
     if (code === 'KeyW' || code === 'ArrowUp') input.forward = true;
     if (code === 'KeyS' || code === 'ArrowDown') input.backward = true;
     if (code === 'KeyA') input.left = true;
@@ -161,7 +170,12 @@ export function clearInputFrameDeltas(input) {
   input.peepJustPressed = false;
   input.openDoorJustPressed = false;
   input.grabFurnitureJustPressed = false;
+  input.jumpJustPressed = false;
   input.skipPrepJustPressed = false;
+  input.rotateLeftJustPressed = false;
+  input.rotateRightJustPressed = false;
+  input.stackFurnitureJustPressed = false;
+  input.boltKeyJustPressed = -1;
   input.fireGunJustPressed = false;
   input.flashlightJustToggled = false;
   input.cameraJustToggled = false;

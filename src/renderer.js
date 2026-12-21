@@ -28,6 +28,7 @@ import {
   buildMoveableFurnitureMeshes,
   buildPickupMeshes,
   buildChoreMarkers,
+  buildCeilingHatchMesh,
   buildPlayerRig,
   buildEyelessRig,
   buildShadowRig,
@@ -111,6 +112,7 @@ export function createRendererContext(canvas, state) {
   const furnitureHandles = buildMoveableFurnitureMeshes(scene, state.furniture, textures);
   const pickupHandles = buildPickupMeshes(scene, state.pickups);
   const choreHandles = buildChoreMarkers(scene, state.chores);
+  const ceilingHatchHandle = buildCeilingHatchMesh(scene, state.ceilingHatch);
   const rain = createRainStreaks(scene, 460);
   const dust = createInteriorDust(scene, 140);
 
@@ -210,6 +212,7 @@ export function createRendererContext(canvas, state) {
     furnitureHandles,
     pickupHandles,
     choreHandles,
+    ceilingHatchHandle,
     rain,
     dust,
     playerRig,
@@ -292,6 +295,7 @@ export function renderScene(ctx, state, dt) {
     furnitureHandles,
     pickupHandles,
     choreHandles,
+    ceilingHatchHandle,
     rain,
     dust,
     playerRig,
@@ -376,7 +380,8 @@ export function renderScene(ctx, state, dt) {
     const h = furnitureHandles[i];
     const jx = f.shakeTimer > 0 ? Math.sin(state.simTime * 55 + i) * 0.05 : 0;
     const jz = f.shakeTimer > 0 ? Math.cos(state.simTime * 48 + i) * 0.05 : 0;
-    h.group.position.set(f.x + jx, 0, f.z + jz);
+    h.group.position.set(f.x + jx, f.y || 0, f.z + jz);
+    h.group.rotation.y = (f.rotSteps || 0) * (Math.PI * 0.5);
 
     if (f.grabbedBy >= 0) {
       h.bodyMat.emissive.setHex(0x5c4212);
@@ -393,6 +398,17 @@ export function renderScene(ctx, state, dt) {
     }
   }
 
+
+
+  // Sync overhead Ceiling Attic Hatch bolts (L/C/R)
+  if (state.ceilingHatch && ctx.ceilingHatchHandle) {
+    const ch = state.ceilingHatch;
+    const hh = ctx.ceilingHatchHandle;
+    for (let i = 0; i < 3; i++) {
+      const col = ch.locked ? 0x34c759 : ch.boltStates[i] ? 0x38bdf8 : ch.clatterTimer > 0 ? 0xff3b30 : 0xc084fc;
+      hh.bolts[i].material.color.setHex(col);
+    }
+  }
 
   // Sync 3D scavenge pickups
   for (let i = 0; i < state.pickups.length; i++) {
@@ -502,7 +518,7 @@ export function renderScene(ctx, state, dt) {
     const sy = (Math.random() - 0.5) * shakeAmp;
     const bob = player.isMoving ? Math.sin(player.walkPhase) * (player.isSprinting ? 0.08 : 0.045) : 0;
 
-    playerRig.root.position.set(player.x, 0, player.z);
+    playerRig.root.position.set(player.x, player.y || 0, player.z);
     playerRig.root.rotation.y = player.yaw + Math.PI;
     animateLimbs(playerRig, player.walkPhase, player.isMoving);
 
@@ -513,14 +529,14 @@ export function renderScene(ctx, state, dt) {
       playerRig.root.visible = true;
       const rightDir = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), player.yaw);
       camera.position
-        .set(player.x, 2.35 + bob + sy, player.z)
+        .set(player.x, 2.35 + (player.y || 0) + bob + sy, player.z)
         .addScaledVector(lookDir, -2.55)
         .addScaledVector(rightDir, 0.72);
       camera.position.x += sx;
       camera.lookAt(player.x + lookDir.x * 5, 1.75 + player.pitch * 3.2, player.z + lookDir.z * 5);
     } else {
       playerRig.root.visible = false;
-      camera.position.set(player.x + sx, 1.62 + bob + sy, player.z);
+      camera.position.set(player.x + sx, 1.62 + (player.y || 0) + bob + sy, player.z);
       camera.lookAt(
         camera.position.x + lookDir.x * 6,
         camera.position.y + lookDir.y * 6,

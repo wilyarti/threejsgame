@@ -32,6 +32,10 @@ import {
   AUDIO_PICKUP,
   AUDIO_GUNSHOT,
   AUDIO_GUN_EMPTY,
+  AUDIO_KEYPAD_BEEP,
+  AUDIO_KEYPAD_OK,
+  AUDIO_KEYPAD_ERR,
+  AUDIO_HATCH_CLATTER,
 } from './constants.js';
 
 export function createAudioEngine() {
@@ -325,6 +329,21 @@ function dispatchAudioEvent(engine, type, pan, volume, pitch) {
       playThump(engine, 0, 1.0, 160, 28, 0.32);
       playNoiseBurst(engine, 0, 0.92, 1200, 0.55, 0.42, 'lowpass');
       playNoiseBurst(engine, 0, 0.45, 380, 0.7, 0.85, 'lowpass');
+      break;
+    case AUDIO_KEYPAD_BEEP:
+      playThump(engine, 0, volume * 0.18, 920 * pitch, 880 * pitch, 0.055);
+      break;
+    case AUDIO_KEYPAD_OK:
+      playThump(engine, 0, volume * 0.28, 520, 880, 0.14);
+      setTimeout(() => { if (engine.ctx) playThump(engine, 0, volume * 0.26, 780, 1180, 0.16); }, 110);
+      break;
+    case AUDIO_KEYPAD_ERR:
+      playNoiseBurst(engine, 0, volume * 0.42, 220, 2.5, 0.35, 'bandpass');
+      playThump(engine, 0, volume * 0.45, 160, 95, 0.34);
+      break;
+    case AUDIO_HATCH_CLATTER:
+      playNoiseBurst(engine, 0, volume * 0.55, 1800, 1.5, 0.28);
+      playThump(engine, 0, volume * 0.42, 190, 62, 0.22);
       break;
     case AUDIO_GUN_EMPTY:
       playNoiseBurst(engine, 0, 0.28, 3200, 4.5, 0.04);

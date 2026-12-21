@@ -99,6 +99,13 @@ import {
   toggleInteriorDoorOpen,
   toggleInteriorDoorDeadlock,
   disguiseMonsterAsFurniture,
+  getInteractPrompt,
+  activateDebugMode,
+  debugGrantAllSupplies,
+  debugJumpToHour,
+  debugTriggerFurnitureDisguise,
+  spawnWatcher,
+  stepWatcher,
 } from '../src/simulation.js';
 import { triggerScare } from '../src/scares.js';
 
@@ -443,7 +450,130 @@ function runTest() {
     }
   }
 
-  console.log("PASS: All DON'T LET THEM IN hourly stage, quiet lull, checkpoint, multi-beep keypad, Floating Serpent gaze-lock, 2-of-4 circuit cap, phone tools, footprint/disguise, wall-clip & STL tests passed.");
+  // 11) END-TO-END UNSKIPPED DELIVERY FLOW (Phone -> Walk to Front Door -> E opens Keypad -> 4-beep delay -> E accepts -> Dishes)
+  const del = createGameState(909, 1);
+  const delInput = createInputState();
+  del.phase = PHASE_DELIVERY;
+  const dp = del.players[0];
+
+  // Step 1: Read phone code
+  del.phoneOpen = true;
+  del.phoneOpenedForCode = true;
+  const doorCode = del.frontDoorCode;
+  assert.ok(del.phoneMessages.some((m) => m.text.includes(doorCode)));
+  del.phoneOpen = false;
+
+  // Step 2: Walk south from (0, 3.0) toward Front Door (0, 5.95) facing south (yaw = PI)
+  dp.x = 0.0;
+  dp.z = 4.55;
+  dp.yaw = Math.PI; // looking straight south at Front Door + delivery mat!
+  dp.pitch = 0.0;
+  delInput.interactJustPressed = true;
+  stepSimulation(del, delInput, FIXED_DT);
+  delInput.interactJustPressed = false;
+  assert.equal(del.keypadOpen, true, 'Pressing E at Front Door during PHASE_DELIVERY MUST open keypad (not softlock on delivery chore!)');
+  assert.equal(getInteractPrompt(del.entryPoints[0], del.inventory, del), '[E] Enter Door Code');
+
+  // Step 3: Enter 4-digit code & wait through 4-beep unlock countdown
+  submitKeypadCode(del, doorCode);
+  assert.equal(del.keypadUnlockPending, true);
+  assert.ok(getInteractPrompt(del.entryPoints[0], del.inventory, del).includes('Unlocking'));
+  runTicks(del, delInput, KEYPAD_UNLOCK_DELAY + 0.15);
+  assert.equal(del.keypadUnlockPending, false);
+  assert.equal(del.keypadOpen, false);
+  assert.equal(del.entryPoints[0].locked, false);
+  assert.equal(del.frontDoorUnlockedForDelivery, true);
+  assert.equal(getInteractPrompt(del.entryPoints[0], del.inventory, del), '[E] Accept Delivery');
+
+  // Step 4: Press E once from inside doorway -> MUST accept delivery (NOT re-open keypad!) & enter Dishes!
+  delInput.interactJustPressed = true;
+  stepSimulation(del, delInput, FIXED_DT);
+  delInput.interactJustPressed = false;
+  assert.equal(del.keypadOpen, false, 'Pressing E after unlock MUST NOT re-open keypad');
+  assert.equal(del.deliveryAccepted, true);
+  assert.equal(del.phase, PHASE_DISHES, 'Pressing E after unlock must cleanly advance to PHASE_DISHES');
+
+  // 12) Debug Mode ('999'): god-mode death interception, supplies, hour jump & disguise helper
+  const dbg = createGameState(999, 1);
+  dbg.phase = PHASE_PLAYING;
+  skipPrepPhase(dbg);
+  assert.equal(dbg.debug.enabled, false);
+  activateDebugMode(dbg);
+  assert.equal(dbg.debug.enabled, true);
+  assert.equal(dbg.debug.panelOpen, true);
+
+  // Triggering lethal open-door breach in Debug Mode must NOT enter PHASE_LOSE!
+  const frontE = dbg.entryPoints[0];
+  frontE.peepMonsterVisible = MONSTER_NEIGHBOR;
+  const openRes = attemptOpenEntry(dbg, frontE.id);
+  assert.equal(openRes.debugIntercepted, true);
+  assert.equal(dbg.phase, PHASE_PLAYING, 'Debug mode must keep player in active play on lethal breach');
+  assert.equal(dbg.debug.deaths, 1);
+  assert.ok(dbg.debug.lastDeathReason.length > 0);
+  assert.equal(frontE.breached, false);
+
+  // Debug grant all supplies, hour jump & disguise trigger
+  debugGrantAllSupplies(dbg);
+  assert.equal(dbg.inventory.hasGun, true);
+  assert.equal(dbg.inventory.keys.living, true);
+  assert.equal(dbg.inventory.keys.utility, true);
+  assert.equal(dbg.inventory.hasHammer, true);
+
+  debugJumpToHour(dbg, HOUR_4AM);
+  assert.equal(dbg.hourIndex, HOUR_4AM);
+  assert.equal(dbg.phase, PHASE_PLAYING);
+
+  assert.equal(debugTriggerFurnitureDisguise(dbg), true);
+  assert.ok(dbg.monsters.some((m) => m.aiState === MSTATE_DISGUISED));
+
+  // 13) Floating Serpent Intro Staging Flags (foreshadow SMS, gaze-lock, look-away moved flash)
+  const si = createGameState(1234, 1);
+  si.phase = PHASE_PLAYING;
+  skipPrepPhase(si);
+  si.players[0].x = 0.0;
+  si.players[0].z = 2.0;
+  si.players[0].yaw = 0.0;
+  si.players[0].pitch = 0.0;
+  const siSerp = spawnSerpentInside(si, null, null, { placeInView: true });
+  assert.ok(siSerp);
+  assert.equal(si.serpentForeshadowSent, true, 'Spawning Serpent must send foreshadow SMS');
+  assert.equal(si.serpentIntroShown, true, 'Staged reveal marks serpentIntroShown');
+  assert.equal(si.phoneMessages[0].text.includes('DO NOT look away'), true);
+  assert.equal(siSerp.gazeLocked, true, 'Staged reveal places Serpent in player view');
+  assert.equal(si.serpentIntroSawGaze, true);
+
+  // Break gaze -> triggers moved flash & sets serpentIntroSawMove
+  si.players[0].yaw = Math.PI;
+  stepSimulation(si, createInputState(), FIXED_DT);
+  assert.equal(siSerp.gazeLocked, false);
+  assert.equal(si.serpentIntroSawMove, true);
+  assert.ok(si.serpentMovedFlashTimer > 0, 'Breaking gaze must trigger IT MOVED flash cue');
+
+  // 14) Harmless Glowing-Eyes Mimic ("The Watcher"): zero damage, vanishes when room circuit turned OFF
+  const wt = createGameState(505, 1);
+  wt.phase = PHASE_PLAYING;
+  skipPrepPhase(wt);
+  wt.circuits.kitchen = true;
+  const wEnt = spawnWatcher(wt, 'kitchen');
+  assert.ok(wEnt);
+  assert.equal(wt.watcher.active, true);
+  assert.equal(wt.watcher.visible, true);
+  assert.equal(wt.watcher.roomId, 'kitchen');
+  const intBeforeW = wt.houseIntegrity;
+  const sanBeforeW = wt.players[0].sanity;
+  stepWatcher(wt, 1.0);
+  assert.equal(wt.phase, PHASE_PLAYING, 'Watcher must never kill player');
+  assert.equal(wt.houseIntegrity, intBeforeW, 'Watcher must never damage house integrity');
+  assert.equal(wt.players[0].sanity, sanBeforeW, 'Watcher must never drain sanity directly');
+
+  // Turn off Kitchen circuit -> Watcher vanishes immediately!
+  assert.equal(toggleCircuit(wt, 'kitchen').ok, true);
+  assert.equal(wt.circuits.kitchen, false);
+  stepWatcher(wt, FIXED_DT);
+  assert.equal(wt.watcher.active, false, 'Watcher must vanish immediately when room circuit is turned OFF');
+  assert.equal(wt.watcher.visible, false);
+
+  console.log("PASS: All DON'T LET THEM IN tests (end-to-end delivery, 999 debug mode, Serpent intro, Watcher glowing eyes, hourly stages, quiet lulls, checkpoints, multi-beep keypad, 2-of-4 circuits, phone tools, footprint/disguise, wall-clip & STL) passed.");
 }
 
 runTest();

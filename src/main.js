@@ -15,6 +15,8 @@ import {
   CIRCUIT_MAX_ACTIVE,
   MONSTER_COUNT,
   MONSTER_DEFS,
+  MONSTER_SERPENT,
+  MSTATE_TRAPPED,
   PHASE_NIGHT_CLEAR,
   PHASE_WIN,
   PHASE_LOSE,
@@ -44,6 +46,16 @@ import {
   submitKeypadCode,
   retryFromCheckpoint,
   toggleCircuit,
+  spawnSerpentInside,
+  isPlayerLookingAtMonster,
+  hasLineOfSight,
+  activateDebugMode,
+  debugJumpToHour,
+  debugSkipToPrep,
+  debugSkipToPlaying,
+  debugGrantAllSupplies,
+  debugTriggerFurnitureDisguise,
+  spawnWatcher,
 } from './simulation.js';
 import { createRendererContext, renderScene } from './renderer.js';
 import { renderFloorPlanMinimap } from './minimap.js';
@@ -131,6 +143,21 @@ const phoneNotesList = document.getElementById('phone-notes-list');
 const switchboardOverlay = document.getElementById('switchboard-overlay');
 const sbCapLabel = document.getElementById('sb-cap-label');
 const btnSbClose = document.getElementById('btn-sb-close');
+const debugBadge = document.getElementById('debug-badge');
+const debugToast = document.getElementById('debug-toast');
+const btnDbg = document.getElementById('btn-dbg');
+const debugPanel = document.getElementById('debug-panel');
+const btnDbgClose = document.getElementById('btn-dbg-close');
+const dbgTelemetry = document.getElementById('dbg-telemetry');
+const dbgSkipPrep = document.getElementById('dbg-skip-prep');
+const dbgSkipPlay = document.getElementById('dbg-skip-play');
+const dbgSupplies = document.getElementById('dbg-supplies');
+const dbgSerpent = document.getElementById('dbg-serpent');
+const dbgDisguise = document.getElementById('dbg-disguise');
+const dbgWatcher = document.getElementById('dbg-watcher');
+const serpentCue = document.getElementById('serpent-cue');
+const serpentCueTitle = document.getElementById('serpent-cue-title');
+const serpentCueSub = document.getElementById('serpent-cue-sub');
 
 const state = createGameState(Date.now() >>> 0, 1);
 const input = createInputState();
@@ -189,7 +216,16 @@ function toggleMinimap() {
 function togglePhone() {
   if (state.phase === PHASE_TITLE || state.phase === PHASE_LOSE || state.phase === PHASE_WIN) return;
   state.phoneOpen = !state.phoneOpen;
-  if (state.phoneOpen && document.pointerLockElement) {
+  if (state.phoneOpen) {
+    state.phoneOpenedForCode = true;
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+}
+
+function toggleDebugPanel() {
+  if (!state.debug || !state.debug.enabled) return;
+  state.debug.panelOpen = !state.debug.panelOpen;
+  if (state.debug.panelOpen && document.pointerLockElement) {
     document.exitPointerLock();
   }
 }
@@ -252,6 +288,50 @@ switchboardOverlay.querySelectorAll('button[data-circuit]').forEach((btn) => {
 btnSbClose.addEventListener('click', () => {
   state.switchboardOpen = false;
 });
+btnDbg.addEventListener('click', toggleDebugPanel);
+btnDbgClose.addEventListener('click', () => {
+  if (state.debug) state.debug.panelOpen = false;
+});
+debugPanel.querySelectorAll('button[data-dbg-hour]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (!state.debug || !state.debug.enabled) return;
+    unlockAudio(audio);
+    debugJumpToHour(state, Number(btn.dataset.dbgHour));
+    endOverlay.classList.add('hidden');
+    nightOverlay.classList.add('hidden');
+    hud.classList.remove('hidden');
+  });
+});
+dbgSkipPrep.addEventListener('click', () => {
+  if (state.debug && state.debug.enabled) { unlockAudio(audio); debugSkipToPrep(state); }
+});
+dbgSkipPlay.addEventListener('click', () => {
+  if (state.debug && state.debug.enabled) { unlockAudio(audio); debugSkipToPlaying(state); }
+});
+dbgSupplies.addEventListener('click', () => {
+  if (state.debug && state.debug.enabled) { unlockAudio(audio); debugGrantAllSupplies(state); }
+});
+dbgSerpent.addEventListener('click', () => {
+  if (state.debug && state.debug.enabled) {
+    unlockAudio(audio);
+    spawnSerpentInside(state, null, null, { placeInView: true });
+  }
+});
+dbgDisguise.addEventListener('click', () => {
+  if (state.debug && state.debug.enabled) { unlockAudio(audio); debugTriggerFurnitureDisguise(state); }
+});
+if (dbgWatcher) {
+  dbgWatcher.addEventListener('click', () => {
+    if (state.debug && state.debug.enabled) {
+      unlockAudio(audio);
+      const w = spawnWatcher(state);
+      if (w) {
+        state.statusMessage = `[DEBUG] Glowing eyes spawned in ${w.roomId.toUpperCase()} — cut that circuit to vanish!`;
+        state.statusMessageTimer = 3.5;
+      }
+    }
+  });
+}
 btnRetryCheckpoint.addEventListener('click', () => {
   unlockAudio(audio);
   retryFromCheckpoint(state, state.checkpointHour);
@@ -300,6 +380,15 @@ bindInputListeners(canvas, input, {
   onToggleMute: toggleMute,
   onToggleMinimap: toggleMinimap,
   onTogglePhone: togglePhone,
+  isKeypadOpen: () => Boolean(state.keypadOpen),
+  onDebugCode: () => {
+    unlockAudio(audio);
+    activateDebugMode(state);
+    if (state.phase === PHASE_TITLE) {
+      statusToast.textContent = '[DEBUG MODE] Activated — click PLAY NIGHT 1!';
+    }
+  },
+  onToggleDebugPanel: toggleDebugPanel,
   onRestart: () => {
     if (state.phase === PHASE_WIN || state.phase === PHASE_LOSE) startGame(1);
   },
@@ -450,7 +539,8 @@ function updateHUD() {
     } else if (state.phoneTab === 'notes') {
       phoneNotesList.innerHTML = MONSTER_DEFS.map((d) =>
         `<div class="sms-bubble"><div class="sms-meta"><span>${d.name}</span><span>${d.introNight === 1 ? 'ANY' : 'N' + d.introNight + '+'}</span></div><div class="sms-body"><strong>Tell:</strong> ${d.tell}<br/><strong>Rule:</strong> ${d.rule}</div></div>`
-      ).join('');
+      ).join('') +
+      `<div class="sms-bubble"><div class="sms-meta"><span>The Watcher (Glowing Eyes)</span><span>HARMLESS</span></div><div class="sms-body">Glowing eyes in a lit room — harmless, just watching. Kill that room's light and they vanish.</div></div>`;
     }
   }
 
@@ -556,9 +646,14 @@ function updateHUD() {
   } else if (isInWorld && lookChoreId >= 0) {
     const c = state.chores[lookChoreId];
     pleaText.classList.add('hidden');
-    interactText.textContent = c.key === 'delivery' && !state.frontDoorUnlockedForDelivery
-      ? 'Check Phone [P] for code & unlock Front Door keypad first'
-      : `Hold [E] ${c.label}`;
+    if (c.key === 'delivery') {
+      if (state.frontDoorUnlockedForDelivery) interactText.textContent = '[E] Accept Delivery';
+      else if (state.keypadUnlockPending) interactText.textContent = `Unlocking… (${state.keypadUnlockTimer.toFixed(1)}s)`;
+      else if (!state.phoneOpenedForCode) interactText.textContent = '[P] Open Phone for Door Code';
+      else interactText.textContent = '[E] Enter Door Code';
+    } else {
+      interactText.textContent = `Hold [E] ${c.label}`;
+    }
     interactFill.style.width = `${Math.round(player.choreHoldProgress * 100)}%`;
     interactPrompt.classList.remove('hidden');
   } else if (isInWorld && lookPickupId >= 0) {
@@ -613,6 +708,49 @@ function updateHUD() {
   } else {
     interactPrompt.classList.add('hidden');
     pleaText.classList.add('hidden');
+  }
+
+  // Debug Mode badge, toast & live telemetry toolbar
+  const dbgOn = Boolean(state.debug && state.debug.enabled);
+  if (debugBadge) debugBadge.classList.toggle('hidden', !dbgOn);
+  if (btnDbg) btnDbg.classList.toggle('hidden', !dbgOn);
+  if (debugPanel) debugPanel.classList.toggle('hidden', !(dbgOn && state.debug.panelOpen));
+  if (debugToast) {
+    const showDbgToast = dbgOn && Boolean(state.debug.toastText);
+    debugToast.classList.toggle('hidden', !showDbgToast);
+    if (showDbgToast) debugToast.textContent = state.debug.toastText;
+  }
+  const serpent = state.monsters[MONSTER_SERPENT];
+  if (dbgOn && state.debug.panelOpen && dbgTelemetry) {
+    const sActive = Boolean(serpent && serpent.active && serpent.insideHouse);
+    const sDist = sActive ? Math.hypot(serpent.x - player.x, serpent.z - player.z).toFixed(1) : '—';
+    const sLos = sActive ? (hasLineOfSight(state, player.x, player.z, serpent.x, serpent.z) ? 'YES' : 'NO') : '—';
+    const sGaze = sActive ? (isPlayerLookingAtMonster(state, player, serpent) ? 'YES' : 'NO') : '—';
+    const sState = !sActive ? 'inactive' : serpent.aiState === MSTATE_TRAPPED ? `TRAPPED (${serpent.trappedRoomId})` : 'active';
+    dbgTelemetry.textContent =
+      `Serpent: ${sState} | Gaze: ${sGaze} | LOS: ${sLos} | Dist: ${sDist}m | Saved Deaths: ${state.debug.deaths}` +
+      (state.debug.lastDeathReason ? ` (${state.debug.lastDeathReason})` : '');
+  }
+
+  // Diegetic Floating Serpent intro / gaze-lock cue
+  if (serpentCue) {
+    const serpentAlive = Boolean(isInWorld && serpent && serpent.active && serpent.insideHouse && serpent.aiState !== MSTATE_TRAPPED);
+    const showMoved = serpentAlive && state.serpentMovedFlashTimer > 0 && !serpent.gazeLocked;
+    const showGaze = serpentAlive && Boolean(serpent.gazeLocked);
+    if (showMoved) {
+      serpentCue.classList.remove('hidden');
+      serpentCue.classList.add('moved');
+      serpentCueTitle.textContent = '! IT MOVED !';
+      serpentCueSub.textContent = 'Keep eyes on it — back away & lock it in a room';
+      serpentCueSub.classList.toggle('hidden', state.serpentIntroSawGaze && state.serpentIntroSawMove);
+    } else if (showGaze) {
+      serpentCue.classList.remove('hidden', 'moved');
+      serpentCueTitle.textContent = "👁 GAZE LOCKED — IT CAN'T MOVE";
+      serpentCueSub.textContent = 'Back away • Close door • [K] Deadlock';
+      serpentCueSub.classList.toggle('hidden', state.serpentIntroSawGaze && state.serpentIntroSawMove);
+    } else {
+      serpentCue.classList.add('hidden');
+    }
   }
 
   const showMap = isInWorld && state.minimapVisible;

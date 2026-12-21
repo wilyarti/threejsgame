@@ -6,9 +6,22 @@ export function bindInputListeners(canvas, input, callbacks = {}) {
   let isDragging = false;
   let lastDragX = 0;
   let lastDragY = 0;
+  let debugKeyBuffer = '';
 
   function onKeyDown(e) {
     const code = e.code;
+    if (code === 'Backquote' && !e.repeat) {
+      e.preventDefault();
+      if (callbacks.onToggleDebugPanel) callbacks.onToggleDebugPanel();
+      return;
+    }
+    if (!e.repeat && /^[0-9]$/.test(e.key) && (!callbacks.isKeypadOpen || !callbacks.isKeypadOpen())) {
+      debugKeyBuffer = (debugKeyBuffer + e.key).slice(-3);
+      if (debugKeyBuffer === '999') {
+        debugKeyBuffer = '';
+        if (callbacks.onDebugCode) callbacks.onDebugCode();
+      }
+    }
     if (code === 'Tab') {
       e.preventDefault();
       if (!e.repeat && callbacks.onToggleMinimap) callbacks.onToggleMinimap();

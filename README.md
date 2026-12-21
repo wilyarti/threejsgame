@@ -13,7 +13,7 @@ A 3D Roblox-style horror browser game built with **Three.js** (`0.170.0`) using 
 - **Hourly Checkpoints**: Dying at any hour ≥ 12 AM offers **`Retry from [Hour]`** alongside full restart.
 
 ## Key Mechanics
-- **The Floating Serpent (`MONSTER_SERPENT`)**: Long, floating, segmented snake-like entity with a pale human-ish face. Freezes dead still **only while you look directly at it** (with unobstructed line of sight). Look away or break LOS without closing the door and it glides rapidly toward you! Back away keeping eyes on it, shut the room doors, and deadlock them (`K`) to trap it inside.
+- **The Floating Serpent (`MONSTER_SERPENT`)**: Long, floating, segmented snake-like entity with a pale human-ish face. On first encounter it sends a foreshadowing SMS, reveals itself clearly in view with an eerie chime, and displays diegetic cues (`GAZE LOCKED — IT CAN'T MOVE` while stared at, `! IT MOVED !` the first time you break sight). Back away keeping eyes on it, shut the room doors, and deadlock them (`K`) to trap it inside.
 - **Front Door Multi-Beep Delay**: Entering the correct 4-digit code plays a tense 4-beep countdown (~1.8s) with a glowing keypad indicator before the deadbolt clunks open/shut. Wrong codes trigger an immediate alarm buzz, noise ping, and sanity/threat penalty.
 - **Interior Room Doors, Per-Room Keys & Furniture-Disguise Mimics**: Each room (`living`, `kitchen`, `bedroom`, `utility`) has 2 hinged doors; 1 unique key deadlocks **both** doors (`K`). Breached mimics disguised as furniture leave wet muddy footprint trails and erupt on grab (`G`). Trap any monster inside the **Switchboard Room** and breaker access stays blocked until you release and re-trap it elsewhere.
 - **Split Switchboard Circuits (2-of-4 Cap)**: At the Switchboard panel, toggle `Living`, `Kitchen`, `Hallway`, or `Exterior Floodlight` — storm power caps you at **2 active circuits**.
@@ -39,6 +39,9 @@ A 3D Roblox-style horror browser game built with **Three.js** (`0.170.0`) using 
 - **Tab** — Toggle floor plan minimap
 - **V** — Toggle First-Person / Over-Shoulder view
 - **M** — Toggle sound
+
+- **The Watcher (Glowing Eyes)**: A completely harmless atmospheric pair of eerie pale glowing eyes that appears in dark corners or doorways of lit rooms. Kill that room's circuit at the Switchboard (or turn off your flashlight if only your beam illuminates it) and they vanish immediately.
+- **Debug Mode (`999`)**: Type **`999`** on the title screen or early gameplay to enable god-mode testing (prevents Game Over locks while logging `[DEBUG: Would have died — <reason>]` toasts) and unlock a compact toolbar (toggle with `` ` `` or `DBG`) to jump to any hour (`10 PM`–`6 AM Win`), skip to Prep/Playing, grant all supplies, spawn The Serpent with live gaze/LOS/distance telemetry, or trigger a furniture-disguise mimic.
 
 ## Checks & Tests
 ```bash

@@ -885,3 +885,136 @@ kbd {
   background: rgba(16, 185, 129, 0.24);
   color: #a7f3d0;
 }
+
+/* Debug Mode ('999') Badge, Toast & Compact Toolbar */
+.badge-debug {
+  background: rgba(250, 204, 21, 0.22);
+  border: 1px solid rgba(250, 204, 21, 0.72);
+  color: #fde047;
+}
+.btn-dbg {
+  border-color: rgba(250, 204, 21, 0.65);
+  color: #fde047;
+}
+.debug-toast {
+  position: absolute;
+  top: 98px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(42, 28, 6, 0.92);
+  border: 1px solid rgba(250, 204, 21, 0.78);
+  color: #fef08a;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 14px;
+  border-radius: 6px;
+  z-index: 18;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.debug-panel {
+  position: absolute;
+  top: 54px;
+  right: 18px;
+  width: 310px;
+  background: rgba(10, 14, 22, 0.94);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  border-radius: 8px;
+  padding: 10px 12px;
+  pointer-events: auto;
+  z-index: 19;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.7);
+}
+.dbg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #fde047;
+  margin-bottom: 6px;
+}
+.dbg-x {
+  background: transparent;
+  border: none;
+  color: #cbd5e1;
+  font-size: 16px;
+  cursor: pointer;
+  line-height: 1;
+}
+.dbg-telemetry {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: #93c5fd;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 5px;
+  padding: 5px 7px;
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+.dbg-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.dbg-btn {
+  padding: 4px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(30, 41, 59, 0.85);
+  color: #e2e8f0;
+  cursor: pointer;
+}
+.dbg-btn:hover {
+  background: rgba(51, 65, 85, 0.95);
+  border-color: #fde047;
+}
+.dbg-win {
+  border-color: rgba(52, 211, 153, 0.65);
+  color: #86efac;
+}
+
+/* Diegetic Floating Serpent Intro / Gaze-Lock Cue */
+.serpent-cue {
+  position: absolute;
+  top: 30%;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  padding: 8px 18px;
+  border-radius: 8px;
+  background: rgba(12, 16, 26, 0.84);
+  border: 1px solid rgba(148, 163, 184, 0.65);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+  z-index: 17;
+}
+.serpent-cue.moved {
+  background: rgba(74, 10, 14, 0.92);
+  border-color: rgba(248, 113, 113, 0.9);
+  animation: pulseMoved 0.22s ease-out 2;
+}
+@keyframes pulseMoved {
+  0% { transform: translateX(-50%) scale(1); }
+  50% { transform: translateX(-50%) scale(1.08); }
+  100% { transform: translateX(-50%) scale(1); }
+}
+#serpent-cue-title {
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #e2e8f0;
+}
+.serpent-cue.moved #serpent-cue-title {
+  color: #fca5a5;
+}
+#serpent-cue-sub {
+  font-size: 10.5px;
+  color: #93c5fd;
+  margin-top: 2px;
+}

@@ -231,6 +231,22 @@ export function createRendererContext(canvas, state) {
   }
   window.addEventListener('resize', handleResize);
 
+  // Harmless Glowing-Eyes Entity ("The Watcher") — pale yellow unblinking orb eyes
+  const watcherGroup = new THREE.Group();
+  const watcherEyeGeo = new THREE.SphereGeometry(0.055, 10, 10);
+  const watcherEyeMat = new THREE.MeshBasicMaterial({
+    color: 0xfff3a8,
+    transparent: true,
+    opacity: 0.92,
+  });
+  const watcherEyeL = new THREE.Mesh(watcherEyeGeo, watcherEyeMat);
+  watcherEyeL.position.set(-0.09, 0, 0);
+  const watcherEyeR = new THREE.Mesh(watcherEyeGeo, watcherEyeMat);
+  watcherEyeR.position.set(0.09, 0, 0);
+  watcherGroup.add(watcherEyeL, watcherEyeR);
+  watcherGroup.visible = false;
+  scene.add(watcherGroup);
+
   return {
     renderer,
     scene,
@@ -240,6 +256,7 @@ export function createRendererContext(canvas, state) {
     emergencyLight,
     exteriorFloodLight,
     footprintMeshes,
+    watcherGroup,
     gunFlashLight,
     lamps,
     flashlight,
@@ -326,6 +343,7 @@ export function renderScene(ctx, state, dt) {
     emergencyLight,
     exteriorFloodLight,
     footprintMeshes,
+    watcherGroup,
     gunFlashLight,
     lamps,
     flashlight,
@@ -391,6 +409,17 @@ export function renderScene(ctx, state, dt) {
       : 0.03;
     l.light.intensity = l.baseIntensity * localFlicker;
     l.bulb.material.color.setHex(l.baseColor).multiplyScalar(Math.max(0.12, localFlicker));
+  }
+
+  // Sync harmless glowing-eyes Watcher ("The Watcher")
+  if (watcherGroup) {
+    const w = state.watcher;
+    const showWatcher = Boolean(w && w.visible && !w.blinking);
+    watcherGroup.visible = showWatcher;
+    if (showWatcher) {
+      watcherGroup.position.set(w.x, w.y + Math.sin(state.simTime * 1.4) * 0.03, w.z);
+      watcherGroup.lookAt(camera.position.x, w.y, camera.position.z);
+    }
   }
 
   // Sync wet muddy footprint decals leading to disguised furniture

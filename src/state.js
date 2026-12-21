@@ -408,6 +408,11 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
     firstSignsFlickered: false,
     firstSignsShadowTriggered: false,
     serpentSpawned: false,
+    serpentIntroShown: false,
+    serpentIntroSawGaze: false,
+    serpentIntroSawMove: false,
+    serpentMovedFlashTimer: 0,
+    serpentForeshadowSent: false,
     spoofedTextCooldown: 28,
     spoofedTextCount: 0,
     peakWaveTriggered: false,
@@ -430,6 +435,7 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
 
     // Toggleable Phone UI [P] with live security cam, battery, SMS & mimic notes
     phoneOpen: false,
+    phoneOpenedForCode: false,
     phoneTab: 'messages', // 'messages' | 'camera' | 'notes'
     phoneBattery: 100,
     chargingPhone: false,
@@ -556,6 +562,32 @@ export function createGameState(seed = Date.now() >>> 0, nightNumber = 1) {
     footprints: [],
     monsters,
 
+    // Harmless Glowing-Eyes Entity ("The Watcher") — pure paranoia & atmosphere
+    watcher: {
+      active: false,
+      visible: false,
+      roomId: 'kitchen', // 'living' | 'kitchen' | 'hallway'
+      spotIdx: 0,
+      x: -6.85,
+      y: 1.55,
+      z: -2.0,
+      blinkTimer: 6.5,
+      blinking: false,
+      viaFlashlight: false,
+      respawnCooldown: 18.0,
+      fadeTimer: 0,
+    },
+
+    // Debug Mode (activated by typing '999' on title or early gameplay)
+    debug: {
+      enabled: false,
+      panelOpen: false,
+      deaths: 0,
+      lastDeathReason: '',
+      toastText: '',
+      toastTimer: 0,
+    },
+
     scareTelemetry: {
       stillnessDuration: 0,
       mouseWhipSpeed: 0,
@@ -594,11 +626,22 @@ export function resetForNight(state, nightNumber = 1, seed = (Date.now() ^ (Math
   const keepPhoto = state.photosensitiveMode;
   const keepCam = state.cameraMode;
   const keepMap = state.minimapVisible;
+  const keepDebug = state.debug ? { ...state.debug } : null;
   const fresh = createGameState(seed, nightNumber);
   fresh.muted = keepMuted;
   fresh.photosensitiveMode = keepPhoto;
   fresh.cameraMode = keepCam;
   fresh.minimapVisible = keepMap;
+  if (keepDebug && keepDebug.enabled) {
+    fresh.debug = {
+      enabled: true,
+      panelOpen: keepDebug.panelOpen,
+      deaths: keepDebug.deaths,
+      lastDeathReason: keepDebug.lastDeathReason,
+      toastText: '',
+      toastTimer: 0,
+    };
+  }
   Object.assign(state, fresh);
   return state;
 }

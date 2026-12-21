@@ -290,6 +290,8 @@ export function enterHourStage(state, hourIndex, opts = {}) {
     pushAudioEvent(state, AUDIO_THUNDER, -0.4, 0.45, 0.82);
   } else if (def.index === HOUR_4AM && !opts.skipLull) {
     triggerQuietLull(state, randRange(state.rng, 24, 34), true);
+  } else if (def.index === HOUR_3AM && !state.serpentForeshadowSent) {
+    sendSerpentForeshadowSMS(state);
   } else if (def.index === HOUR_5AM && !state.peakWaveTriggered) {
     state.peakWaveTriggered = true;
     state.lullActive = false;
@@ -363,22 +365,344 @@ export function retryFromCheckpoint(state, hourIndex = state.checkpointHour) {
   return state;
 }
 
-export function spawnSerpentInside(state, x = 0, z = -3.8) {
+export function sendSerpentForeshadowSMS(state) {
+  if (state.serpentForeshadowSent) return false;
+  state.serpentForeshadowSent = true;
+  const clockStr = getHourStageDef(state.hourIndex).label;
+  const msgText = 'Long pale thing in the hall. DO NOT look away from it. Back up slowly and lock it inside a room.';
+  state.phoneMessages.unshift({
+    sender: 'MUM',
+    time: clockStr,
+    text: msgText,
+    spoofed: false,
+  });
+  state.phoneAlert.active = true;
+  state.phoneAlert.timer = 7.0;
+  state.phoneAlert.sender = 'MUM';
+  state.phoneAlert.text = msgText;
+  pushAudioEvent(state, AUDIO_PHONE_BUZZ, 0, 0.9, 0.88);
+  return true;
+}
+
+export function spawnSerpentInside(state, x = null, z = null, opts = {}) {
   const serpent = state.monsters[MONSTER_SERPENT];
   if (!serpent) return null;
+  const player = state.players[state.localPlayerId];
+  let sx = x !== null ? x : 0.0;
+  let sz = z !== null ? z : -3.8;
+
+  // Staged first reveal: place the Serpent clearly in front of the player when x/z aren't forced
+  if (x === null && z === null && !state.serpentIntroShown && player && opts.placeInView !== false) {
+    const fx = -Math.sin(player.yaw);
+    const fz = -Math.cos(player.yaw);
+    const dist = 4.2;
+    const candX = Math.max(HOUSE_MIN_X + 1.0, Math.min(HOUSE_MAX_X - 1.0, player.x + fx * dist));
+    const candZ = Math.max(HOUSE_MIN_Z + 1.0, Math.min(HOUSE_MAX_Z - 1.0, player.z + fz * dist));
+    if (!collidesInteriorMonsterWithWorld(state, candX, candZ, 0.45) && hasLineOfSight(state, player.x, player.z, candX, candZ)) {
+      sx = candX;
+      sz = candZ;
+    } else {
+      sx = 0.0;
+      sz = -3.8;
+    }
+  }
+
   serpent.active = true;
   serpent.visible = true;
   serpent.insideHouse = true;
   serpent.aiState = MSTATE_CHASING;
-  serpent.x = x;
+  serpent.x = sx;
   serpent.y = 1.55;
-  serpent.z = z;
+  serpent.z = sz;
   serpent.trappedRoomId = '';
-  serpent.gazeLocked = false;
+  serpent.gazeLocked = player ? isPlayerLookingAtMonster(state, player, serpent) : false;
+  if (serpent.gazeLocked) {
+    state.serpentIntroSawGaze = true;
+  }
   state.serpentSpawned = true;
-  setStatusMessage(state, 'SOMETHING SLITHERED INSIDE — KEEP LOOKING AT IT!', 4.2);
+  if (!state.serpentForeshadowSent) {
+    sendSerpentForeshadowSMS(state);
+  }
+  if (!state.serpentIntroShown) {
+    state.serpentIntroShown = true;
+    pushAudioEvent(state, AUDIO_HOUR_CHIME, 0, 0.9, 0.62);
+    setStatusMessage(state, 'THE FLOATING SERPENT — KEEP EYES ON IT! Back away & deadlock [K] a room.', 5.0);
+  } else {
+    setStatusMessage(state, 'SOMETHING SLITHERED INSIDE — KEEP LOOKING AT IT!', 4.2);
+  }
   pushAudioEvent(state, AUDIO_SERPENT_HISS, 0, 0.78, 0.92);
   return serpent;
+}
+
+// --- Debug Mode ('999') Helpers ---
+
+export function activateDebugMode(state) {
+  if (!state.debug) {
+    state.debug = { enabled: false, panelOpen: false, deaths: 0, lastDeathReason: '', toastText: '', toastTimer: 0 };
+  }
+  state.debug.enabled = true;
+  state.debug.panelOpen = true;
+  state.debug.toastText = 'DEBUG MODE ENABLED — God-mode active • Press [`] to toggle toolbar';
+  state.debug.toastTimer = 4.5;
+  setStatusMessage(state, '[DEBUG MODE] Activated — deaths are intercepted so you can keep testing.', 4.0);
+  pushAudioEvent(state, AUDIO_KEYPAD_OK, 0, 0.6, 1.25);
+  return true;
+}
+
+export function interceptDebugDeath(state, reason, opts = {}) {
+  if (!state.debug || !state.debug.enabled) return false;
+  state.debug.deaths++;
+  state.debug.lastDeathReason = reason;
+  state.debug.toastText = `[DEBUG: Would have died — ${reason}]`;
+  state.debug.toastTimer = 4.2;
+  state.cameraShake = Math.max(state.cameraShake, 0.35);
+  setStatusMessage(state, `[DEBUG: Would have died — ${reason}]`, 3.6);
+
+  // Restore safety invariants so play continues smoothly without death-spam
+  const player = state.players[state.localPlayerId];
+  if (player) {
+    player.sanity = 100;
+    player.stamina = PLAYER_MAX_STAMINA + (player.maxStaminaBonus || 0);
+  }
+  if (opts.entry) {
+    opts.entry.breached = false;
+    opts.entry.integrity = 100;
+  }
+  if (opts.monster) {
+    opts.monster.breachedEntryId = -1;
+    opts.monster.staggerTimer = 3.0;
+    if (opts.monster.insideHouse && player) {
+      const dx = opts.monster.x - player.x;
+      const dz = opts.monster.z - player.z;
+      const dist = Math.hypot(dx, dz) || 1;
+      const px = player.x + (dx / dist) * 3.8;
+      const pz = player.z + (dz / dist) * 3.8;
+      if (!collidesInteriorMonsterWithWorld(state, px, pz, 0.45)) {
+        opts.monster.x = px;
+        opts.monster.z = pz;
+      }
+    }
+  }
+  state.houseIntegrity = 100;
+  return true;
+}
+
+export function debugGrantAllSupplies(state) {
+  const inv = state.inventory;
+  const player = state.players[state.localPlayerId];
+  inv.hasHammer = true;
+  inv.nails = Math.max(inv.nails, 12);
+  inv.planks = Math.max(inv.planks, 8);
+  inv.hasGun = true;
+  inv.ammo = Math.max(inv.ammo, 6);
+  inv.keys.living = true;
+  inv.keys.kitchen = true;
+  inv.keys.bedroom = true;
+  inv.keys.utility = true;
+  inv.suppliesCollected = Math.max(inv.suppliesCollected, 6);
+  if (player) player.battery = 100;
+  state.phoneBattery = 100;
+  setStatusMessage(state, '[DEBUG] Granted all 4 keys, gun + 6 shells, hammer/nails, planks & batteries.', 3.2);
+  pushAudioEvent(state, AUDIO_PICKUP, 0, 0.7, 1.1);
+  return true;
+}
+
+export function debugSkipToPrep(state) {
+  state.deliveryAccepted = true;
+  state.frontDoorUnlockedForDelivery = true;
+  state.dishesCompleted = true;
+  state.chores.forEach((c) => { c.completed = true; c.progress = 1; });
+  state.entryPoints[0].locked = true;
+  triggerPhoneAlertAndStartPrep(state);
+  return true;
+}
+
+export function debugSkipToPlaying(state) {
+  state.deliveryAccepted = true;
+  state.frontDoorUnlockedForDelivery = true;
+  state.dishesCompleted = true;
+  state.chores.forEach((c) => { c.completed = true; c.progress = 1; });
+  state.prepActive = true;
+  skipPrepPhase(state);
+  return true;
+}
+
+export function debugJumpToHour(state, hourIndex) {
+  if (hourIndex === HOUR_6AM) {
+    state.prepActive = false;
+    state.nightProgress = 1.0;
+    state.stormTime = NIGHT_DURATION_SECONDS;
+    enterHourStage(state, HOUR_6AM, { silent: true });
+    pushAudioEvent(state, AUDIO_WIN_DAWN, 0, 0.9, 1.0);
+    state.phase = state.nightNumber >= state.maxStoryNights ? PHASE_WIN : PHASE_NIGHT_CLEAR;
+    setStatusMessage(state, '[DEBUG] Jumped to 6:00 AM Dawn!', 3.0);
+    return true;
+  }
+  if (hourIndex === HOUR_10PM) {
+    resetForNight(state, state.nightNumber);
+    state.phase = PHASE_DELIVERY;
+    enterHourStage(state, HOUR_10PM, { silent: false });
+    return true;
+  }
+  if (hourIndex === HOUR_11PM) {
+    state.deliveryAccepted = true;
+    state.frontDoorUnlockedForDelivery = true;
+    state.dishesCompleted = true;
+    state.chores.forEach((c) => { c.completed = true; c.progress = 1; });
+    state.prepActive = false;
+    enterHourStage(state, HOUR_11PM, { silent: false });
+    return true;
+  }
+  if (hourIndex === HOUR_12AM) {
+    return debugSkipToPrep(state);
+  }
+  const def = getHourStageDef(hourIndex);
+  state.deliveryAccepted = true;
+  state.frontDoorUnlockedForDelivery = true;
+  state.dishesCompleted = true;
+  state.chores.forEach((c) => { c.completed = true; c.progress = 1; });
+  state.prepActive = false;
+  state.prepTimer = 0;
+  state.phase = PHASE_PLAYING;
+  state.lullActive = false;
+  state.lullTimer = 0;
+  const p = Math.max(0, def.startP || 0);
+  state.nightProgress = p;
+  state.stormTime = p * NIGHT_DURATION_SECONDS;
+  enterHourStage(state, hourIndex, { silent: false, skipLull: true });
+  setStatusMessage(state, `[DEBUG] Jumped to ${def.label} — ${def.title}`, 2.6);
+  return true;
+}
+
+const WATCHER_SPOTS = [
+  { roomId: 'kitchen', x: -6.85, y: 1.58, z: -2.05 }, // Kitchen dark corner beside window
+  { roomId: 'kitchen', x: -2.35, y: 1.52, z: -4.95 }, // Kitchen doorway edge
+  { roomId: 'living',  x: -6.95, y: 1.62, z: 4.85 },  // Living Room corner near porch window
+  { roomId: 'living',  x: -2.45, y: 1.56, z: 4.75 },  // Living Room hallway doorway edge
+  { roomId: 'hallway', x: -1.65, y: 1.72, z: -4.85 }, // North Hallway shadow corner
+  { roomId: 'hallway', x: 1.65,  y: 1.68, z: 4.65 },  // South Hallway near front door
+];
+
+function isFlashlightShiningAt(player, tx, ty, tz) {
+  if (!player || !player.flashlightOn) return false;
+  const dx = tx - player.x;
+  const dy = ty - (1.62 + (player.y || 0));
+  const dz = tz - player.z;
+  const dist = Math.hypot(dx, dy, dz) || 1;
+  if (dist > 11.5) return false;
+  const cp = Math.cos(player.pitch || 0);
+  const fx = -Math.sin(player.yaw) * cp;
+  const fy = Math.sin(player.pitch || 0);
+  const fz = -Math.cos(player.yaw) * cp;
+  return (dx * fx + dy * fy + dz * fz) / dist >= 0.72;
+}
+
+export function spawnWatcher(state, preferredRoomId = null) {
+  const w = state.watcher;
+  if (!w) return null;
+  let candidates = WATCHER_SPOTS.map((sp, idx) => ({ ...sp, idx }));
+  if (preferredRoomId) {
+    const pref = candidates.filter((sp) => sp.roomId === preferredRoomId);
+    if (pref.length > 0) candidates = pref;
+  } else {
+    // Prefer a room whose circuit is currently ON
+    const lit = candidates.filter((sp) => state.powerOn && state.circuits && state.circuits[sp.roomId]);
+    if (lit.length > 0) candidates = lit;
+  }
+  const pick = candidates[Math.floor(nextRandom(state.rng) * candidates.length)] || WATCHER_SPOTS[0];
+  w.active = true;
+  w.visible = true;
+  w.roomId = pick.roomId;
+  w.spotIdx = pick.idx || 0;
+  w.x = pick.x;
+  w.y = pick.y;
+  w.z = pick.z;
+  w.blinkTimer = 4.5 + nextRandom(state.rng) * 5.0;
+  w.blinking = false;
+  w.viaFlashlight = !(state.powerOn && state.circuits && state.circuits[w.roomId]);
+  w.fadeTimer = 0;
+  w.respawnCooldown = 26.0;
+  return w;
+}
+
+export function dismissWatcher(state, playWhisper = true) {
+  const w = state.watcher;
+  if (!w || !w.active) return false;
+  w.active = false;
+  w.visible = false;
+  w.blinking = false;
+  w.fadeTimer = 0.35;
+  w.respawnCooldown = 24.0;
+  if (playWhisper) {
+    const player = state.players[state.localPlayerId];
+    const pan = player ? computeStereoPan(player, w.x, w.z) : 0;
+    pushAudioEvent(state, AUDIO_CREAK, pan, 0.22, 1.45);
+  }
+  return true;
+}
+
+export function stepWatcher(state, dt) {
+  const w = state.watcher;
+  if (!w) return;
+  if (w.fadeTimer > 0) w.fadeTimer = Math.max(0, w.fadeTimer - dt);
+
+  if (!w.active) {
+    if (state.phase === PHASE_PLAYING && state.hourIndex >= HOUR_1AM && !state.lullActive) {
+      w.respawnCooldown -= dt;
+      if (w.respawnCooldown <= 0) {
+        const hasLit = state.powerOn && state.circuits && (state.circuits.living || state.circuits.kitchen || state.circuits.hallway);
+        if (hasLit) spawnWatcher(state);
+        else w.respawnCooldown = 12.0;
+      }
+    }
+    return;
+  }
+
+  const player = state.players[state.localPlayerId];
+  const circuitOn = Boolean(state.powerOn && state.circuits && state.circuits[w.roomId]);
+  const beamOn = player ? isFlashlightShiningAt(player, w.x, w.y, w.z) : false;
+
+  // Instant vanish when the room's light/circuit is cut (or flashlight turned off if only flashlight lit it)!
+  if (w.viaFlashlight) {
+    if (!beamOn && !circuitOn) {
+      dismissWatcher(state, true);
+      return;
+    }
+  } else {
+    if (!circuitOn) {
+      dismissWatcher(state, true);
+      return;
+    }
+  }
+
+  // Rare eerie blink animation
+  w.blinkTimer -= dt;
+  if (w.blinking) {
+    if (w.blinkTimer <= 0) {
+      w.blinking = false;
+      w.blinkTimer = 5.0 + nextRandom(state.rng) * 6.0;
+    }
+  } else if (w.blinkTimer <= 0) {
+    w.blinking = true;
+    w.blinkTimer = 0.14;
+  }
+}
+
+export function debugTriggerFurnitureDisguise(state) {
+  const player = state.players[state.localPlayerId];
+  let best = state.furniture[0];
+  let bestD = Infinity;
+  if (player) {
+    for (let i = 0; i < state.furniture.length; i++) {
+      const f = state.furniture[i];
+      const d = Math.hypot(f.x - player.x, f.z - player.z);
+      if (d < bestD) { bestD = d; best = f; }
+    }
+  }
+  if (!best) return false;
+  disguiseMonsterAsFurniture(state, MONSTER_NEIGHBOR, best.id);
+  setStatusMessage(state, `[DEBUG] Disguised mimic as ${best.label}! Follow footprints & press [G].`, 3.6);
+  return true;
 }
 
 // --- Split Switchboard Circuits (2-of-4 Storm Power Cap) ---
@@ -827,6 +1151,10 @@ export function checkAndTrapMonstersInSealedRooms(state) {
       m.trappedRoomId = roomId;
       m.disguisedFurnitureId = -1;
       m.gazeLocked = false;
+      if (m.kind === MONSTER_SERPENT) {
+        state.serpentIntroSawGaze = true;
+        state.serpentIntroSawMove = true;
+      }
       m.trappedThumpTimer = 2.0;
       state.mimicsTrappedCount++;
       trappedAny = true;
@@ -1058,7 +1386,7 @@ function findLookedAtChore(state, player) {
   for (let i = 0; i < state.chores.length; i++) {
     const c = state.chores[i];
     if (c.completed) continue;
-    if (state.phase === PHASE_DELIVERY && c.key !== 'delivery') continue;
+    if (state.phase === PHASE_DELIVERY && (c.key !== 'delivery' || !state.frontDoorUnlockedForDelivery)) continue;
     if (state.phase === PHASE_DISHES && c.key !== 'dishes') continue;
     const dx = c.x - player.x;
     const dz = c.z - player.z;
@@ -1289,7 +1617,12 @@ export function getInteractPrompt(entry, inv = null, state = null) {
   }
   if (entry.hasKeypad) {
     if (state && state.keypadUnlockPending) {
-      return `Front Door Keypad — ${state.keypadTargetLocked ? 'Locking' : 'Unlocking'} (${state.keypadUnlockTimer.toFixed(1)}s)…`;
+      return `Unlocking… (${state.keypadUnlockTimer.toFixed(1)}s • ${state.keypadBeepCount}/${KEYPAD_UNLOCK_BEEPS} beeps)`;
+    }
+    if (state && state.phase === PHASE_DELIVERY) {
+      if (state.frontDoorUnlockedForDelivery) return '[E] Accept Delivery';
+      if (!state.phoneOpenedForCode) return '[P] Open Phone for Door Code • [E] Keypad';
+      return '[E] Enter Door Code';
     }
     return entry.locked
       ? '[E] Front Door Keypad (LOCKED)'
@@ -1399,10 +1732,14 @@ export function attemptOpenEntry(state, entryId) {
     entry.integrity = 0;
     state.monsters[kind].breachedEntryId = entry.id;
     state.doorsOpenedUnsafe++;
+    const reason = `You opened the ${entry.label} and let ${mDef.name} inside!`;
+    if (interceptDebugDeath(state, reason, { entry, monster: state.monsters[kind] })) {
+      return { breached: false, debugIntercepted: true };
+    }
     state.phase = PHASE_LOSE;
     state.breachEntryId = entry.id;
     state.breachMonsterKind = kind;
-    state.loseReason = `You opened the ${entry.label} and let ${mDef.name} inside!`;
+    state.loseReason = reason;
     pushAudioEvent(state, AUDIO_BREACH, pan, 1.0, 0.92);
     triggerScare(state, SCARE_OPENED_DOOR, { entryId: entry.id, monsterKind: kind });
     return { breached: true, monsterKind: kind };
@@ -1699,6 +2036,8 @@ function stepPlayer(state, player, input, dt) {
   player.lookingAtChoreId = findLookedAtChore(state, player);
   player.lookingAtPickupId = findLookedAtPickup(state, player);
   player.lookingAtInteriorDoorId = findLookedAtInteriorDoor(state, player);
+  const lookEntryEarly = findLookedAtEntry(state, player);
+  player.lookingAtEntryId = lookEntryEarly;
 
   if (player.lookingAtPickupId >= 0 && input.interactJustPressed) {
     collectPickup(state, player, player.lookingAtPickupId);
@@ -1707,28 +2046,33 @@ function stepPlayer(state, player, input, dt) {
   }
 
   state.waterRunning = false;
+  // Once Front Door is unlocked during PHASE_DELIVERY, pressing E at the mat OR the door immediately accepts delivery (never re-opens keypad!)
+  if (state.phase === PHASE_DELIVERY && state.frontDoorUnlockedForDelivery && (player.lookingAtChoreId >= 0 || lookEntryEarly === 0)) {
+    if (input.interactJustPressed) {
+      player.choreHoldProgress = 0;
+      acceptDelivery(state);
+      return;
+    }
+    if (input.interact) {
+      const chore = state.chores[0];
+      if (chore) {
+        chore.progress = Math.min(1, chore.progress + dt / chore.duration);
+        player.choreHoldProgress = chore.progress;
+        if (chore.progress >= 1) {
+          player.choreHoldProgress = 0;
+          acceptDelivery(state);
+          return;
+        }
+      }
+    } else {
+      player.choreHoldProgress = Math.max(0, player.choreHoldProgress - dt * 2.5);
+    }
+    return;
+  }
+
   if (isOpening && player.lookingAtChoreId >= 0) {
     const chore = state.chores[player.lookingAtChoreId];
     if (chore.key === 'delivery') {
-      if (input.interactJustPressed || input.interact) {
-        if (!state.frontDoorUnlockedForDelivery) {
-          if (input.interactJustPressed) {
-            setStatusMessage(state, 'Unlock the Front Door keypad first! Read code in Phone [P].', 2.8);
-          }
-          player.choreHoldProgress = 0;
-        } else {
-          player.interactHolding = true;
-          chore.progress = Math.min(1, chore.progress + dt / chore.duration);
-          player.choreHoldProgress = chore.progress;
-          if (chore.progress >= 1) {
-            player.choreHoldProgress = 0;
-            acceptDelivery(state);
-            return;
-          }
-        }
-      } else {
-        player.choreHoldProgress = Math.max(0, player.choreHoldProgress - dt * 2.5);
-      }
       return;
     } else if (chore.key === 'dishes') {
       if (input.interact) {
@@ -1937,16 +2281,27 @@ function stepMonster(state, monster, dt) {
   // --- FLOATING SERPENT Weeping-Angel Gaze-Lock Mechanic ---
   if (monster.kind === MONSTER_SERPENT && monster.insideHouse) {
     monster.serpentAudioCooldown = Math.max(0, (monster.serpentAudioCooldown || 0) - dt);
+    const wasGazeLocked = Boolean(monster.gazeLocked);
     const lookedAt = isPlayerLookingAtMonster(state, player, monster);
     monster.gazeLocked = lookedAt;
 
     if (lookedAt) {
+      state.serpentIntroSawGaze = true;
       // Frozen dead still while watched!
       if (monster.serpentAudioCooldown <= 0) {
         monster.serpentAudioCooldown = 1.8;
         pushAudioEvent(state, AUDIO_SERPENT_STARE, computeStereoPan(player, monster.x, monster.z), 0.32, 1.0);
       }
       return;
+    }
+
+    if (wasGazeLocked && !lookedAt) {
+      state.serpentMovedFlashTimer = 1.6;
+      if (!state.serpentIntroSawMove) {
+        state.serpentIntroSawMove = true;
+        monster.serpentAudioCooldown = 0.8;
+        pushAudioEvent(state, AUDIO_SERPENT_HISS, computeStereoPan(player, monster.x, monster.z), 0.72, 1.15);
+      }
     }
 
     // Glides rapidly toward player when NOT looked at (colliding with walls & closed interior doors)
@@ -1973,11 +2328,14 @@ function stepMonster(state, monster, dt) {
     }
 
     if (Math.hypot(player.x - monster.x, player.z - monster.z) < 0.85) {
-      state.phase = PHASE_LOSE;
-      state.breachMonsterKind = monster.kind;
-      state.loseReason = 'You looked away — The Floating Serpent caught you!';
-      pushAudioEvent(state, AUDIO_BREACH, 0, 1.0, 0.92);
-      triggerScare(state, SCARE_BREACH_KILL, { monsterKind: monster.kind });
+      const reason = 'You looked away — The Floating Serpent caught you!';
+      if (!interceptDebugDeath(state, reason, { monster })) {
+        state.phase = PHASE_LOSE;
+        state.breachMonsterKind = monster.kind;
+        state.loseReason = reason;
+        pushAudioEvent(state, AUDIO_BREACH, 0, 1.0, 0.92);
+        triggerScare(state, SCARE_BREACH_KILL, { monsterKind: monster.kind });
+      }
     }
     return;
   }
@@ -2002,11 +2360,14 @@ function stepMonster(state, monster, dt) {
     monster.walkPhase += dt * chaseSpeed * 2.2;
 
     if (Math.hypot(player.x - monster.x, player.z - monster.z) < 0.92) {
-      state.phase = PHASE_LOSE;
-      state.breachMonsterKind = monster.kind;
-      state.loseReason = `${monster.name} caught you inside the house!`;
-      pushAudioEvent(state, AUDIO_BREACH, 0, 1.0, 0.95);
-      triggerScare(state, SCARE_BREACH_KILL, { monsterKind: monster.kind });
+      const reason = `${monster.name} caught you inside the house!`;
+      if (!interceptDebugDeath(state, reason, { monster })) {
+        state.phase = PHASE_LOSE;
+        state.breachMonsterKind = monster.kind;
+        state.loseReason = reason;
+        pushAudioEvent(state, AUDIO_BREACH, 0, 1.0, 0.95);
+        triggerScare(state, SCARE_BREACH_KILL, { monsterKind: monster.kind });
+      }
     }
     return;
   }
@@ -2218,12 +2579,16 @@ function stepMonster(state, monster, dt) {
         );
 
         if (entry.integrity <= 0) {
+          const reason = `${monster.name} forced open the ${entry.label}!`;
+          if (interceptDebugDeath(state, reason, { entry, monster })) {
+            return;
+          }
           entry.breached = true;
           monster.breachedEntryId = entry.id;
           state.phase = PHASE_LOSE;
           state.breachEntryId = entry.id;
           state.breachMonsterKind = monster.kind;
-          state.loseReason = `${monster.name} forced open the ${entry.label}!`;
+          state.loseReason = reason;
           pushAudioEvent(state, AUDIO_BREACH, pan, 1.0, 1.0);
           triggerScare(state, SCARE_BREACH_KILL, { entryId: entry.id, monsterKind: monster.kind });
           return;
@@ -2266,6 +2631,11 @@ export function stepSimulation(state, input, dt) {
   state.cameraShake = Math.max(0, state.cameraShake - dt * 1.85);
   if (state.keypadErrorTimer > 0) state.keypadErrorTimer = Math.max(0, state.keypadErrorTimer - dt);
   if (state.hourBannerTimer > 0) state.hourBannerTimer = Math.max(0, state.hourBannerTimer - dt);
+  if (state.serpentMovedFlashTimer > 0) state.serpentMovedFlashTimer = Math.max(0, state.serpentMovedFlashTimer - dt);
+  if (state.debug && state.debug.toastTimer > 0) {
+    state.debug.toastTimer = Math.max(0, state.debug.toastTimer - dt);
+    if (state.debug.toastTimer === 0) state.debug.toastText = '';
+  }
   if (state.ceilingHatch && state.ceilingHatch.clatterTimer > 0) {
     state.ceilingHatch.clatterTimer = Math.max(0, state.ceilingHatch.clatterTimer - dt);
   }
@@ -2493,7 +2863,7 @@ export function stepSimulation(state, input, dt) {
     }
   }
   if (state.hourIndex >= HOUR_3AM && !state.serpentSpawned) {
-    spawnSerpentInside(state, 0, -4.2);
+    spawnSerpentInside(state, null, null, { placeInView: true });
   }
 
   // Spoofed mimic texts in later hours (1 AM+, faster at 3 AM+)
@@ -2604,6 +2974,8 @@ export function stepSimulation(state, input, dt) {
       if (state.phase === PHASE_LOSE) return;
     }
   }
+
+  stepWatcher(state, dt);
 
   for (let i = 0; i < state.monsters.length; i++) {
     stepMonster(state, state.monsters[i], dt);
